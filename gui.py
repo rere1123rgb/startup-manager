@@ -5,14 +5,14 @@ import os
 import sys
 from pathlib import Path
 
-from PyQt6.QtCore import QPoint, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtCore import QPoint, QRect, QSize, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction, QBrush, QColor, QFont, QIcon, QPainter, QPalette, QPixmap
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
-    QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
-    QPlainTextEdit, QPushButton, QSpinBox, QSplitter, QStackedWidget, QSystemTrayIcon, QTabWidget, QTreeWidget,
-    QTreeWidgetItem, QVBoxLayout, QWidget,
+    QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QLayout, QLineEdit, QMainWindow, QMenu, QMessageBox,
+    QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QSystemTrayIcon,
+    QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 import core
@@ -79,6 +79,145 @@ def on_some_screen(widget) -> bool:
     return any(s.availableGeometry().intersects(frame) for s in QGuiApplication.screens())
 
 
+class FlowLayout(QLayout):
+    """폭이 모자라면 다음 줄로 넘기는 배치 (버튼 줄이 좁은 화면에서 창 밖으로 나가지 않게)."""
+
+    def __init__(self, parent=None, spacing: int = 8, align_right: bool = False):
+        super().__init__(parent)
+        self._items = []
+        self._space = spacing
+        self._right = align_right
+        self.setContentsMargins(0, 0, 0, 0)
+
+    def addItem(self, item):
+        self._items.append(item)
+
+    def addWidgets(self, *widgets):
+        for w in widgets:
+            self.addWidget(w)
+
+    def count(self):
+        return len(self._items)
+
+    def itemAt(self, i):
+        return self._items[i] if 0 <= i < len(self._items) else None
+
+    def takeAt(self, i):
+        return self._items.pop(i) if 0 <= i < len(self._items) else None
+
+    def expandingDirections(self):
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        return self._do_layout(QRect(0, 0, width, 0), apply=False)
+
+    def setGeometry(self, rect):
+        super().setGeometry(rect)
+        self._do_layout(rect, apply=True)
+
+    def sizeHint(self):
+        # 바라는 크기 = 한 줄에 다 놓았을 때
+        w, h, n = 0, 0, 0
+        for it in self._items:
+            if it.widget() and not it.widget().isVisibleTo(it.widget().parentWidget()):
+                continue
+            sh = it.sizeHint()
+            w += sh.width() + (self._space if n else 0)
+            h = max(h, sh.height())
+            n += 1
+        m = self.contentsMargins()
+        return QSize(w + m.left() + m.right(), h + m.top() + m.bottom())
+
+    def minimumSize(self):
+        size = QSize()
+        for it in self._items:
+            if it.widget() and not it.widget().isVisibleTo(it.widget().parentWidget()):
+                continue
+            size = size.expandedTo(it.minimumSize())
+        m = self.contentsMargins()
+        return size + QSize(m.left() + m.right(), m.top() + m.bottom())
+
+    def _do_layout(self, rect, apply: bool) -> int:
+        m = self.contentsMargins()
+        r = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
+        rows, row, row_w = [], [], 0
+        for it in self._items:
+            w = it.widget()
+            if w is not None and not w.isVisibleTo(w.parentWidget()):
+                continue
+            sh = it.sizeHint()
+            add = sh.width() + (self._space if row else 0)
+            if row and row_w + add > r.width():
+                rows.append((row, row_w))
+                row, row_w = [], 0
+                add = sh.width()
+            row.append((it, sh))
+            row_w += add
+        if row:
+            rows.append((row, row_w))
+        y = r.y()
+        for row, row_w in rows:
+            h = max(sh.height() for _, sh in row)
+            x = r.x() + (max(0, r.width() - row_w) if self._right else 0)
+            for it, sh in row:
+                if apply:
+                    it.setGeometry(QRect(QPoint(x, y), sh))
+                x += sh.width() + self._space
+            y += h + self._space
+        return y - r.y() - (self._space if rows else 0) + m.top() + m.bottom()
+
+
+class ElideLabel(QLabel):
+    """긴 경로를 가운데를 줄여(…) 한 줄로 보여 준다. 전체는 툴팁으로."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._full = ''
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setMinimumWidth(80)
+
+    def setFullText(self, text: str) -> None:
+        self._full = text
+        self.setToolTip(text)
+        self._elide()
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        self._elide()
+
+    def _elide(self):
+        super().setText(self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideMiddle, max(20, self.width())))
+
+
+def make_box(parent, icon, text: str, yes_no: bool = False) -> QMessageBox:
+    """한국어 버튼의 메시지 창. 긴 줄(경로 등)이 중간에서 끊기지 않게 글자 칸 최소 폭을 잡는다."""
+    std = QMessageBox.StandardButton
+    box = QMessageBox(icon, APP_TITLE, text, (std.Yes | std.No) if yes_no else std.Ok, parent)
+    if yes_no:
+        box.button(std.Yes).setText('예')
+        box.button(std.No).setText('아니요')
+        box.setDefaultButton(std.No)
+    else:
+        box.button(std.Ok).setText('확인')
+    # QMessageBox 는 스스로 폭을 좁게 잡아 긴 줄을 아무 데서나 끊으므로, 맨 아래에 폭만 차지하는 빈칸을 넣어 넓힌다
+    from PyQt6.QtWidgets import QSpacerItem
+    fm = box.fontMetrics()
+    longest = max((fm.horizontalAdvance(line) for line in text.splitlines()), default=0)
+    limit = int(current_screen_geometry().width() * 0.8)
+    want = min(longest + 140, limit)  # 140 = 아이콘·여백
+    grid = box.layout()
+    grid.addItem(QSpacerItem(want, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding),
+                 grid.rowCount(), 0, 1, grid.columnCount())
+    return box
+
+
+def show_warning(parent, text: str) -> None:
+    make_box(parent, QMessageBox.Icon.Warning, text).exec()
+
+
 # ───────────────────────── 항목 편집 대화상자 ─────────────────────────
 
 class ItemDialog(QDialog):
@@ -87,7 +226,6 @@ class ItemDialog(QDialog):
     def __init__(self, parent=None, item: core.Item | None = None):
         super().__init__(parent)
         self.setWindowTitle('관리 항목 설정' if item else '새 관리 항목')
-        self.setMinimumWidth(560)
         self._src = item
         self._result: core.Item | None = None
 
@@ -155,7 +293,7 @@ class ItemDialog(QDialog):
         self.match_edit = QLineEdit()
         self.match_edit.setPlaceholderText('명령줄에 이 글자가 있는 것만 같은 프로그램으로 봄, 예: my_script.py '
                                            '(python 항목은 비우면 스크립트 이름)')
-        self.restart_check = QCheckBox('꺼지면 다시 켜기 (10분에 5번 넘게 죽으면 30분 쉼)')
+        self.restart_check = QCheckBox('꺼지면 다시 켜기')
         self.every_spin = QSpinBox()
         self.every_spin.setRange(60, 3600)
         self.every_spin.setSingleStep(60)
@@ -163,8 +301,12 @@ class ItemDialog(QDialog):
         self.every_spin.setValue(core.WATCH_INTERVAL)
         every_row = QHBoxLayout()
         every_row.addWidget(self.every_spin)
-        every_row.addWidget(QLabel('마다 꺼졌는지 확인 (일부러 잠깐 끄는 프로그램이면 길게)'))
+        every_row.addWidget(QLabel('마다 확인'))
         every_row.addStretch(1)
+        every_hint = QLabel('일부러 잠깐 끄는 프로그램이면 길게 두세요. 10분에 5번 넘게 죽으면 30분 쉽니다.')
+        every_hint.setWordWrap(True)
+        every_hint.setStyleSheet('color:#777;')
+        every_hint.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.restart_check.toggled.connect(self.every_spin.setEnabled)
         self.every_spin.setEnabled(False)
         self.check_path_edit = QLineEdit()
@@ -191,28 +333,51 @@ class ItemDialog(QDialog):
         form2.addRow('명령줄 확인', self.match_edit)
         form2.addRow('', self.restart_check)
         form2.addRow('확인 주기', every_row)
+        form2.addRow('', every_hint)
         form2.addRow('확인할 경로', self.check_path_edit)
         form2.addRow('지연', delay_row)
         form2.addRow('창 상태', self.window_combo)
         form2.addRow('', self.enabled_check)
 
+        # 내용은 스크롤 영역 안에: 낮은 화면(예: 1920x1080 150% → 1280x672)에서도 확인 버튼이 화면 밖으로 안 나감
+        body = QWidget()
+        bl = QVBoxLayout(body)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.addLayout(form)
+        bl.addWidget(self.stack)
+        bl.addLayout(form2)
+        bl.addWidget(note)
+        bl.addStretch(1)
+        scroll = QScrollArea()
+        scroll.setWidget(body)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._body = body
         lay = QVBoxLayout(self)
-        lay.addLayout(form)
-        lay.addWidget(self.stack)
-        lay.addLayout(form2)
-        lay.addWidget(note)
+        lay.addWidget(scroll, 1)
         lay.addWidget(buttons)
 
         self.type_combo.currentIndexChanged.connect(self._type_changed)
         if item:
             self._load(item)
         self._type_changed()
-        # 내용에 필요한 높이는 지키고, 너비는 화면 너비의 40% 정도로 (화면보다 크지 않게)
-        self.adjustSize()
-        fit_to_screen(self, 0.40, 0, 560, self.sizeHint().height(), want_h=self.sizeHint().height())
+        # 너비는 화면 너비의 40% 정도(최소 560), 높이는 내용만큼 — 둘 다 화면 작업 영역의 95% 를 넘지 않게
+        geo = current_screen_geometry()
+        w = min(max(560, int(geo.width() * 0.40)), int(geo.width() * 0.95))
+        body_h = body.heightForWidth(w - 40) if body.hasHeightForWidth() else body.sizeHint().height()
+        h = max(body_h, body.sizeHint().height()) + buttons.sizeHint().height() + 40
+        self.setMinimumWidth(min(560, int(geo.width() * 0.95)))
+        fit_to_screen(self, 0, 0, 0, 0, want_w=w, want_h=h)
 
     def _type_changed(self):
-        self.stack.setCurrentIndex(self.type_combo.currentIndex())
+        idx = self.type_combo.currentIndex()
+        self.stack.setCurrentIndex(idx)
+        # 고른 종류의 칸 높이만 차지하게 (Steam·작업은 칸이 하나라 빈자리가 생기지 않게)
+        for i in range(self.stack.count()):
+            pol = QSizePolicy.Policy.Preferred if i == idx else QSizePolicy.Policy.Ignored
+            self.stack.widget(i).setSizePolicy(QSizePolicy.Policy.Preferred, pol)
+        self.stack.adjustSize()
 
     def _load(self, it: core.Item):
         self.name_edit.setText(it.name)
@@ -220,6 +385,8 @@ class ItemDialog(QDialog):
         self.type_combo.setCurrentIndex(max(0, idx))
         self.path_edit.setText(it.path)
         self.args_edit.setText(it.args)
+        for e in (self.name_edit, self.path_edit, self.args_edit):
+            e.setCursorPosition(0)  # 긴 글은 앞부분부터 보이게
         self.workdir_edit.setText(it.workdir)
         self.appid_spin.setValue(int(it.appid or 0))
         self.task_edit.setText(it.task)
@@ -278,7 +445,7 @@ class ItemDialog(QDialog):
         self.accept()
 
     def _warn(self, text, widget):
-        QMessageBox.warning(self, APP_TITLE, text)
+        show_warning(self, text)
         widget.setFocus()
 
     def item(self) -> core.Item | None:
@@ -363,13 +530,18 @@ class MainWindow(QMainWindow):
         super().showEvent(ev)
 
     def fit_window(self):
-        fit_to_screen(self, 0.72, 0.78, 900, 600)
+        # 큰 화면은 72%x78%, 작은 화면(1280x720 상당 등)은 거의 꽉 차게 (목록이 너무 좁아지지 않게)
+        geo = current_screen_geometry()
+        w = max(int(geo.width() * 0.72), min(1240, int(geo.width() * 0.95)))
+        h = max(int(geo.height() * 0.78), min(820, int(geo.height() * 0.95)))
+        fit_to_screen(self, 0, 0, 900, 600, want_w=w, want_h=h)
         self._fitted = True
         total = max(600, self.width() - 60)
         for i, r in enumerate(self._col_ratios):
             self.tree.setColumnWidth(i, int(total * r))
         h = max(300, self.height() - 200)
-        self._split.setSizes([int(h * 0.74), int(h * 0.26)])
+        log_h = min(int(h * 0.26), 220) if h >= 700 else int(h * 0.17)
+        self._split.setSizes([h - log_h, log_h])
 
     def closeEvent(self, ev):
         if self._quitting or self.tray is None:
@@ -405,7 +577,21 @@ class MainWindow(QMainWindow):
         self.launcher_label = QLabel('로그온 자동 실행: 확인 중…')
         self.launcher_label.setWordWrap(True)
         self.launcher_label.setStyleSheet('font-weight:600;')
+        self.launcher_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.launcher_label.setMinimumWidth(200)
         top.addWidget(self.launcher_label, 1)
+        self.warn_box = QWidget()
+        wl = QVBoxLayout(self.warn_box)
+        wl.setContentsMargins(0, 0, 0, 0)
+        wl.setSpacing(2)
+        self.warn_label = QLabel('⚠ 로그온 때 켜지는 시작 관리자가 지금 이 시작 관리자와 다른 폴더에 있습니다')
+        self.warn_label.setWordWrap(True)
+        self.warn_label.setStyleSheet('font-weight:600; color:#a04800;')
+        self.warn_old = ElideLabel()
+        self.warn_new = ElideLabel()
+        for x in (self.warn_label, self.warn_old, self.warn_new):
+            wl.addWidget(x)
+        self.warn_box.hide()
         self.btn_register = QPushButton('로그온 때 자동 실행 켜기')
         self.btn_register.clicked.connect(self.on_register)
         self.btn_unregister = QPushButton('로그온 때 자동 실행 끄기')
@@ -415,9 +601,14 @@ class MainWindow(QMainWindow):
         self.btn_folder = QPushButton('설정 폴더')
         self.btn_folder.setToolTip(f'설정·기록 파일이 있는 폴더 열기\n{core.DATA_DIR}')
         self.btn_folder.clicked.connect(lambda: os.startfile(str(core.DATA_DIR)))
-        for b in (self.btn_register, self.btn_unregister, self.btn_folder, self.btn_refresh):
-            top.addWidget(b)
+        top_btns = QWidget()
+        tf = FlowLayout(top_btns, align_right=True)
+        tf.addWidgets(self.btn_register, self.btn_unregister, self.btn_folder, self.btn_refresh)
+        top_btns.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        top.addWidget(top_btns, 0)
+        self._top_btns = top_btns
         root.addLayout(top)
+        root.addWidget(self.warn_box)
 
         # 트리
         self.tree = QTreeWidget()
@@ -448,7 +639,8 @@ class MainWindow(QMainWindow):
             self.tree.setColumnWidth(i, w)
 
         # 버튼 줄
-        bar = QHBoxLayout()
+        bar_w = QWidget()
+        bar = FlowLayout(bar_w)
         self.btn_toggle = QPushButton('켜기/끄기')
         self.btn_adopt = QPushButton('시작 관리자가 켜도록 옮기기')
         self.btn_adopt.setToolTip('Windows 자동 실행은 끄고, 대신 시작 관리자가 로그온 때 켭니다 (순서·지연·최소화 설정 가능)')
@@ -470,18 +662,15 @@ class MainWindow(QMainWindow):
         self.btn_run.clicked.connect(self.on_run_now)
         self.btn_release.clicked.connect(self.on_release)
         self.btn_new.clicked.connect(self.on_new)
-        for b in (self.btn_toggle, self.btn_adopt, self.btn_settings, self.btn_up, self.btn_down,
-                  self.btn_run, self.btn_release, self.btn_delete):
-            bar.addWidget(b)
-        bar.addStretch(1)
-        bar.addWidget(self.btn_new)
+        bar.addWidgets(self.btn_toggle, self.btn_adopt, self.btn_settings, self.btn_up, self.btn_down,
+                       self.btn_run, self.btn_release, self.btn_delete, self.btn_new)
 
         upper = QWidget()
         ul = QVBoxLayout(upper)
         ul.setContentsMargins(0, 0, 0, 0)
         ul.setSpacing(8)
         ul.addWidget(self.tree, 1)
-        ul.addLayout(bar)
+        ul.addWidget(bar_w)
 
         # 실행 기록
         self.tabs = QTabWidget()
@@ -496,6 +685,9 @@ class MainWindow(QMainWindow):
         self.log_view.setFont(mono)
         ll.addWidget(self.log_view)
         self.tabs.addTab(log_page, '실행 기록')
+        self.log_view.setMinimumHeight(40)
+        self.tabs.setMinimumHeight(90)
+        self.tree.setMinimumHeight(140)
 
         split = QSplitter(Qt.Orientation.Vertical)
         split.addWidget(upper)
@@ -523,6 +715,7 @@ class MainWindow(QMainWindow):
         self._launcher_registered = info is not None
         self._launcher_path_ok = bool(info is None or info.get('path_ok', True))
         if info is None:
+            self.warn_box.hide()
             self.launcher_label.setText('로그온 자동 실행: 꺼짐 (로그온 때 아무것도 켜지 않음)')
         else:
             last = (info.get('last') or '').split('+')[0].split('.')[0].strip()
@@ -534,16 +727,16 @@ class MainWindow(QMainWindow):
             text = f'로그온 자동 실행: {state} · 마지막 실행 {last_text}'
             if info.get('running'):
                 text += f' · 감시 중 (마지막 확인 {info.get("watching", "")[-8:]})'
-            tip = ''
             if not self._launcher_path_ok:
                 old_dir, new_dir = info.get('task_dir', ''), info.get('want_dir', '')
-                text += ('\n⚠ 로그온 때 켜지는 시작 관리자가 지금 이 시작 관리자와 다른 폴더에 있습니다'
-                         f'\n    로그온 때 켜는 것: {old_dir or "(알 수 없음)"}\n    지금 이 프로그램: {new_dir}')
-                tip = (f'작업 스케줄러의 "{core.LAUNCHER_TASK}" 작업(시작 관리자 자신의 자동 실행)이\n'
-                       '다른 폴더의 시작 관리자를 켜도록 적혀 있습니다. 폴더를 옮겼거나 다른 복사본이면\n'
-                       '"자동 실행 경로를 지금 위치로 고치기"를 누르세요.')
+                self.warn_old.setFullText(f'    로그온 때 켜는 것: {old_dir or "(알 수 없음)"}')
+                self.warn_new.setFullText(f'    지금 이 프로그램: {new_dir}')
+                self.warn_box.setToolTip(
+                    f'작업 스케줄러의 "{core.LAUNCHER_TASK}" 작업(시작 관리자 자신의 자동 실행)이\n'
+                    '다른 폴더의 시작 관리자를 켜도록 적혀 있습니다. 폴더를 옮겼거나 다른 복사본이면\n'
+                    '"자동 실행 경로를 지금 위치로 고치기"를 누르세요.')
+            self.warn_box.setVisible(not self._launcher_path_ok)
             self.launcher_label.setText(text)
-            self.launcher_label.setToolTip(tip)
         # 켜기 버튼은 꺼져 있을 때만, 위치가 어긋났을 때는 '고치기'로 보인다. 끄기 버튼은 켜져 있을 때만.
         enabled = bool(info and info.get('enabled'))
         if not self._launcher_registered or not enabled:
@@ -758,7 +951,7 @@ class MainWindow(QMainWindow):
             self._busy -= 1
             w.deleteLater()
             if err:
-                QMessageBox.warning(self, APP_TITLE, f'작업에 실패했습니다.\n\n{err}')
+                show_warning(self, f'작업에 실패했습니다.\n\n{err}')
                 self.statusBar().showMessage('실패: ' + err.splitlines()[0])
             elif on_done:
                 on_done(result)
@@ -778,8 +971,7 @@ class MainWindow(QMainWindow):
 
     def _notify(self, text: str, ms: int = 3000) -> None:
         """잠깐 보여 주고 저절로 닫히는 알림. 떠 있는 동안에도 다른 조작을 막지 않는다."""
-        box = QMessageBox(QMessageBox.Icon.Information, APP_TITLE, text, QMessageBox.StandardButton.Ok, self)
-        box.button(QMessageBox.StandardButton.Ok).setText('확인')
+        box = make_box(self, QMessageBox.Icon.Information, text)
         box.setWindowModality(Qt.WindowModality.NonModal)
         box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         t = QTimer(box)  # 알림 창의 자식: 먼저 닫혀도 타이머가 같이 사라짐
@@ -789,11 +981,8 @@ class MainWindow(QMainWindow):
         box.show()
 
     def _confirm(self, text: str, title: str = APP_TITLE) -> bool:
-        box = QMessageBox(QMessageBox.Icon.Question, title, text,
-                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, self)
-        box.button(QMessageBox.StandardButton.Yes).setText('예')
-        box.button(QMessageBox.StandardButton.No).setText('아니요')
-        box.setDefaultButton(QMessageBox.StandardButton.No)
+        box = make_box(self, QMessageBox.Icon.Question, text, yes_no=True)
+        box.setWindowTitle(title)
         return box.exec() == QMessageBox.StandardButton.Yes
 
     # ── 상단 바 동작 ──
@@ -860,7 +1049,7 @@ class MainWindow(QMainWindow):
             try:
                 preview = core.item_from_entry(e)
             except Exception as ex:
-                QMessageBox.warning(self, APP_TITLE, str(ex))
+                show_warning(self, str(ex))
                 return
             dlg = ItemDialog(self, preview)
             dlg.setWindowTitle(f'설정 - {e.name}')
@@ -882,7 +1071,7 @@ class MainWindow(QMainWindow):
             return
         it = self._find_item(item_id)
         if it is None:
-            QMessageBox.warning(self, APP_TITLE, '이 항목을 설정 파일에서 찾지 못했습니다. 새로 고침해 주세요.')
+            show_warning(self, '이 항목을 설정 파일에서 찾지 못했습니다. 새로 고침해 주세요.')
             return
         dlg = ItemDialog(self, it)
         if dlg.exec() == QDialog.DialogCode.Accepted:
@@ -907,13 +1096,13 @@ class MainWindow(QMainWindow):
             return
         it = self._find_item(e.managed_id)
         if it is None:
-            QMessageBox.warning(self, APP_TITLE, '이 항목을 설정 파일에서 찾지 못했습니다. 새로 고침해 주세요.')
+            show_warning(self, '이 항목을 설정 파일에서 찾지 못했습니다. 새로 고침해 주세요.')
             return
         extra = ' (Steam 은 로그인될 때까지 몇 분 걸릴 수 있습니다)' if it.type == 'steam' else ''
 
         def after(result):
             if str(result).startswith('실패'):
-                QMessageBox.warning(self, APP_TITLE, f'"{it.name}": {result}')
+                show_warning(self, f'"{it.name}": {result}')
             else:
                 self._notify(f'"{it.name}": {result}')
             self.statusBar().showMessage(f'"{it.name}": {result}')
