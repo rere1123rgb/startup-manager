@@ -6,3 +6,6 @@ launcher.log
 deleted/
 *.tmp
 
+_build_info.py
+settings.json
+tests/__pycache__/
