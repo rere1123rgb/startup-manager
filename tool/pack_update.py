@@ -1,4 +1,4 @@
-"""업데이트 판 정보 만들기·올리기. 계획은 UPDATE_PLAN.md.
+"""업데이트 판 정보 만들기·올리기.
 
     python tool/pack_update.py --zip build_out/StartupManager.zip --tag v2026.12.02 [--change fix|behavior|feature]
                                [--notes-file notes.md] [--publish]
@@ -6,7 +6,6 @@
 - build.py 로 만든 zip 과 그 옆의 build-stamp.txt(판 번호)를 쓴다. 사람이 처음 받는 zip 이 곧 업데이트 묶음이다.
 - version.json 을 zip 옆에 만든다. --publish 면 GitHub 릴리즈에 zip 먼저, version.json 나중에 올린다.
 - 릴리즈를 '시험판(pre-release)'으로 만들면 releases/latest 가 그 판을 가리키지 않아 업데이트가 안 된다 → 만들지 않는다.
-- 배포는 "배포해" 할 때만.
 """
 from __future__ import annotations
 

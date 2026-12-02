@@ -1,4 +1,4 @@
-"""시작 관리자 - 업데이트 확인·받기·설치 시작. 계획은 UPDATE_PLAN.md.
+"""시작 관리자 - 업데이트 확인·받기·설치 시작.
 
 창 프로세스에서만 쓴다. 판 번호(BUILD)와 확인 주소(UPDATE_URL)는 build.py 가 빌드할 때 만드는
 _build_info.py 에서 읽는다. 없으면(소스 실행, 개발용 빌드) 확인하지 않는다.
@@ -263,7 +263,7 @@ class Updater:
         launcher.write_text(LAUNCH_PS1, encoding='ascii')
         args = ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
                 '-File', str(launcher), str(helper), str(params), '0' if self.install_dir_writable() else '1']
-        # DETACHED_PROCESS(콘솔 없음)로 띄우면 PowerShell 도우미가 안 도는 일이 있었다(영상 합치기). 창 없는 콘솔로 띄운다.
+        # DETACHED_PROCESS(콘솔 없음)로 띄우면 PowerShell 도우미가 안 도는 경우가 있어 창 없는 콘솔로 띄운다.
         return subprocess.Popen(args, creationflags=0x08000000,  # CREATE_NO_WINDOW
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          close_fds=True, cwd=str(self.work_dir))

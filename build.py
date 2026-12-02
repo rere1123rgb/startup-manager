@@ -32,7 +32,7 @@ from PIL import Image  # noqa: E402
 ico = WORK / 'icon.ico'
 Image.open(png).save(ico, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (256, 256)])
 
-# 판 번호(빌드 시각)와 새 판 확인 주소를 _build_info.py 로 만들어 함께 묶는다(빌드 뒤 지움). UPDATE_PLAN.md
+# 판 번호(빌드 시각)와 새 판 확인 주소를 _build_info.py 로 만들어 함께 묶는다(빌드 뒤 지움).
 import datetime as _dt  # noqa: E402
 STAMP = int(_dt.datetime.now().strftime('%Y%m%d%H%M'))
 UPDATE_URL = os.environ.get('SM_UPDATE_URL',
