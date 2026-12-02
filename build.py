@@ -32,7 +32,16 @@ from PIL import Image  # noqa: E402
 ico = WORK / 'icon.ico'
 Image.open(png).save(ico, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (256, 256)])
 
+# 판 번호(빌드 시각)와 새 판 확인 주소를 _build_info.py 로 만들어 함께 묶는다(빌드 뒤 지움). UPDATE_PLAN.md
+import datetime as _dt  # noqa: E402
+STAMP = int(_dt.datetime.now().strftime('%Y%m%d%H%M'))
+UPDATE_URL = os.environ.get('SM_UPDATE_URL',
+                            'https://github.com/rere1123rgb/startup-manager/releases/latest/download/version.json')
+info = HERE / '_build_info.py'
+info.write_text(f'BUILD = {STAMP}\nUPDATE_URL = {UPDATE_URL!r}\n', encoding='utf-8')
+
 cmd = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--windowed', '--onedir',
+       '--disable-windowed-traceback',  # 죽으면 오류 창 없이 바로 끝나야 업데이트 되돌리기가 동작한다
        '--name', 'StartupManager', '--icon', str(ico),
        '--distpath', str(WORK / 'dist'), '--workpath', str(WORK / 'build'), '--specpath', str(WORK),
        '--hidden-import', 'win32com.shell.shell', '--hidden-import', 'win32timezone',
@@ -40,10 +49,14 @@ cmd = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--windowe
        '--exclude-module', 'matplotlib', '--exclude-module', 'pandas',
        str(HERE / 'app.py')]
 print(' '.join(cmd), flush=True)
-subprocess.run(cmd, check=True, cwd=HERE)
+try:
+    subprocess.run(cmd, check=True, cwd=HERE)
+finally:
+    info.unlink(missing_ok=True)
 
 out = WORK / 'dist' / 'StartupManager'
 shutil.copy(HERE / '사용법.txt', out / '사용법.txt')
 zip_base = WORK / 'StartupManager'
+(out.parent / 'build-stamp.txt').write_text(str(STAMP), encoding='utf-8')
 shutil.make_archive(str(zip_base), 'zip', root_dir=out.parent, base_dir=out.name)
-print('완료:', zip_base.with_suffix('.zip'), flush=True)
+print('완료:', zip_base.with_suffix('.zip'), '판', STAMP, flush=True)

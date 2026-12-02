@@ -9,6 +9,7 @@ Windows에서 부팅·로그온 때 자동으로 켜지는 프로그램을 한 �
 - 꺼지면 다시 켜기(항목별 확인 주기), 특정 경로(예: 네트워크·마운트 드라이브)가 사라지면 다시 켜기를 항목별로 고를 수 있습니다.
   다시 켠 뒤 30초·1분·2분 뒤에 떴는지 확인하고, 끝까지 안 보이면 헛돌지 않게 그 항목의 감시를 멈추고 경고합니다.
 - Steam 게임(AppId)은 Steam 로그인이 끝난 뒤 하나씩 켭니다.
+- 새 판이 나오면 창 아래 [업데이트] 버튼으로 바로 바꿀 수 있습니다(자동 업데이트도 고를 수 있음). 업데이트가 끝나면 다시 켜지고, 새 판이 켜지자마자 문제가 생기면 옛 판으로 되돌립니다.
 
 화면은 한국어입니다. Windows 10/11 64비트용입니다.
 
@@ -24,7 +25,8 @@ Windows에서 부팅·로그온 때 자동으로 켜지는 프로그램을 한 �
 자세한 사용법은 zip 안의 `사용법.txt` 를 보세요.
 
 코드 서명이 없어 처음 실행할 때 Windows SmartScreen 경고가 뜰 수 있습니다(추가 정보 → 실행).
-인터넷 통신은 하지 않습니다(업데이트 확인·통계·오류 전송 없음).
+인터넷에는 새 판 확인·받기 때만 접속합니다(GitHub 릴리즈의 `version.json` 과 zip). 통계·오류 전송은 없습니다.
+업데이트 창에서 "새 판 확인하지 않기"를 켜면 [업데이트] 버튼을 누를 때 말고는 접속하지 않습니다.
 
 설정과 기록은 `%APPDATA%\StartupManager` 에 저장됩니다. exe 옆에 `config.json` 이 있으면 그 폴더를 씁니다(포터블 모드).
 
@@ -37,7 +39,8 @@ pip install -r requirements.txt
 python gui.py              # 창
 python gui.py --tray       # 트레이로 시작
 python launcher.py         # 로그온 때 실행되는 부분 (창 없음)
-python build.py            # build_out\ 에 exe 폴더와 zip 생성 (PyInstaller)
+python build.py            # build_out\ 에 exe 폴더와 zip 생성 (PyInstaller, 판 번호 = 빌드 시각)
+python tests	est_updater.py   # 업데이트 시험
 ```
 
 ## 파일
@@ -47,5 +50,8 @@ python build.py            # build_out\ 에 exe 폴더와 zip 생성 (PyInstalle
 | `core.py` | 항목 읽기·켜기/끄기·삭제, 관리 항목 실행(중복 확인·지연·최소화·다시 켜기), 로그온 작업 등록 |
 | `gui.py` | PyQt6 트레이 GUI |
 | `launcher.py` | 소스 실행용 로그온 실행 진입점 |
-| `app.py` | exe 진입점 (`--tray`, `--launch`) |
+| `app.py` | exe 진입점 (`--tray`, `--launch`, `--watch`, `--update-selftest`) |
+| `updater.py` | 새 판 확인·받기(크기·SHA-256 확인)·설치 도우미(PowerShell, 백업·되돌리기) |
+| `tool/pack_update.py` | 릴리즈에 zip 과 `version.json` 올리기 |
+| `tests/test_updater.py` | 업데이트 시험(가짜 exe 로 실제 덮어쓰기·되돌리기) |
 | `build.py` | PyInstaller 빌드 |

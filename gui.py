@@ -11,11 +11,12 @@ from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
     QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QLayout, QLineEdit, QMainWindow, QMenu, QMessageBox,
-    QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QSystemTrayIcon,
+    QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QSystemTrayIcon,
     QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 import core
+import updater
 
 APP_TITLE = '시작 관리자'
 SERVER_NAME = 'StartupManagerGuiSingleInstance'
@@ -40,6 +41,27 @@ class Worker(QThread):
         except Exception as e:  # noqa: BLE001 - 사용자에게 메시지로 보여줌
             msg = str(e) or e.__class__.__name__
             self.finished_with.emit(None, msg)
+
+
+class DownloadWorker(QThread):
+    """새 판 zip 을 받는다. 진행(받은 바이트, 전체)과 끝(파일 경로, 오류 글 — 취소면 'cancel')을 알린다."""
+    progress = pyqtSignal(int, int)
+    done = pyqtSignal(object, str)
+
+    def __init__(self, upd, manifest, parent=None):
+        super().__init__(parent)
+        self._upd, self._m = upd, manifest
+        self.cancel = False
+
+    def run(self):
+        try:
+            f = self._upd.download(self._m.app, f'StartupManager-{self._m.version}.zip',
+                                   progress=lambda g, t: self.progress.emit(g, t), cancelled=lambda: self.cancel)
+            self.done.emit(f, '')
+        except updater.Cancelled:
+            self.done.emit(None, 'cancel')
+        except Exception as e:  # noqa: BLE001
+            self.done.emit(None, str(e) or e.__class__.__name__)
 
 
 # ───────────────────────── 화면 크기에 맞추기 ─────────────────────────
@@ -452,6 +474,118 @@ class ItemDialog(QDialog):
         return self._result
 
 
+# ───────────────────────── 업데이트 창 ─────────────────────────
+
+class UpdateDialog(QDialog):
+    """새 판 있음 / 최신판 / 확인 못 함 + 체크 셋 + 받는 동안 진행 막대."""
+
+    def __init__(self, win: 'MainWindow'):
+        super().__init__(win)
+        self.win = win
+        self.setWindowTitle('업데이트')
+        self.title = QLabel()
+        self.title.setStyleSheet('font-weight:600;')
+        self.title.setWordWrap(True)
+        self.detail = QLabel()
+        self.detail.setWordWrap(True)
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 1000)
+        self.bar.hide()
+        s = win._ups
+        self.chk_no_popup = QCheckBox('켤 때 업데이트 알림 띄우지 않기')
+        self.chk_auto = QCheckBox('자동으로 업데이트하기')
+        self.chk_off = QCheckBox('새 판 확인하지 않기 (인터넷에 접속하지 않음)')
+        self.chk_no_popup.setChecked(s['update_no_popup'])
+        self.chk_auto.setChecked(s['update_auto'])
+        self.chk_off.setChecked(s['update_check_off'])
+        hint = QLabel('확인하지 않기를 켜도 [업데이트] 버튼을 누르면 그때 한 번 확인합니다.')
+        hint.setWordWrap(True)
+        hint.setStyleSheet('color:#777;')
+        for c, key in ((self.chk_no_popup, 'update_no_popup'), (self.chk_auto, 'update_auto'),
+                       (self.chk_off, 'update_check_off')):
+            c.toggled.connect(lambda v, k=key: self._save(k, v))
+        self.btn_go = QPushButton('지금 업데이트')
+        self.btn_later = QPushButton('다음에')
+        self.btn_retry = QPushButton('다시 확인')
+        self.btn_cancel = QPushButton('받기 취소')
+        self.btn_close = QPushButton('닫기')
+        self.btn_go.clicked.connect(lambda: self.win.start_update(self))
+        self.btn_later.clicked.connect(self.reject)
+        self.btn_close.clicked.connect(self.reject)
+        self.btn_retry.clicked.connect(lambda: self.win.check_update(manual=True, dialog=self))
+        self.btn_cancel.clicked.connect(self.win.cancel_update)
+        btns = QWidget()
+        bf = FlowLayout(btns, align_right=True)
+        bf.addWidgets(self.btn_retry, self.btn_go, self.btn_later, self.btn_cancel, self.btn_close)
+        lay = QVBoxLayout(self)
+        lay.addWidget(self.title)
+        lay.addWidget(self.detail)
+        lay.addWidget(self.bar)
+        lay.addSpacing(8)
+        for w in (self.chk_no_popup, self.chk_auto, self.chk_off, hint):
+            lay.addWidget(w)
+        lay.addSpacing(8)
+        lay.addWidget(btns)
+        self._sync_checks()
+        self.set_state(win._upd_kind, win._upd_manifest)
+        geo = current_screen_geometry()
+        w = min(max(520, int(geo.width() * 0.32)), int(geo.width() * 0.95))
+        fit_to_screen(self, 0, 0, 0, 0, want_w=w, want_h=self.layout().totalHeightForWidth(w) + 20)
+
+    def _save(self, key, value):
+        self.win._ups[key] = bool(value)
+        try:
+            updater.save_settings(core.DATA_DIR, self.win._ups)
+        except Exception as e:  # noqa: BLE001
+            show_warning(self, f'설정을 저장하지 못했습니다.\n\n{e}')
+        self._sync_checks()
+
+    def _sync_checks(self):
+        # 자동이 켜지면 알림 체크는 흐리게(값은 그대로). 확인 끔이 켜지면 다른 둘도 흐리게.
+        off = self.chk_off.isChecked()
+        self.chk_auto.setEnabled(not off)
+        self.chk_no_popup.setEnabled(not off and not self.chk_auto.isChecked())
+
+    def set_state(self, kind, m, downloading=False):
+        if downloading:
+            self.title.setText('새 판을 받는 중입니다…')
+            self.detail.setText('다 받으면 프로그램이 잠깐 꺼졌다가 새 판으로 다시 켜집니다.')
+        elif kind == updater.AVAILABLE and m:
+            self.title.setText(f'새 판이 있습니다: {m.date}')
+            self.detail.setText(f'{m.note}.\n지금 판: {updater.version_text(self.win._upd.build)}')
+        elif kind == updater.NONE:
+            self.title.setText('지금이 최신판입니다.')
+            self.detail.setText(f'버전 {updater.version_text(self.win._upd.build)}')
+        elif kind == updater.DISABLED:
+            self.title.setText('이 판은 업데이트를 확인하지 않습니다.')
+            self.detail.setText('소스로 실행 중이거나 개발용으로 만든 판입니다.')
+        elif kind is None:
+            self.title.setText('새 판을 확인하는 중입니다…')
+            self.detail.setText('')
+        else:
+            self.title.setText('새 판을 확인하지 못했습니다.')
+            self.detail.setText('인터넷 연결을 확인한 뒤 [다시 확인]을 눌러 주세요.')
+        self.bar.setVisible(downloading)
+        avail = kind == updater.AVAILABLE and not downloading
+        self.btn_go.setVisible(avail)
+        self.btn_later.setVisible(avail)
+        self.btn_retry.setVisible(kind == updater.FAILED and not downloading)
+        self.btn_cancel.setVisible(downloading)
+        self.btn_close.setVisible(not avail and not downloading)
+        for c in (self.chk_no_popup, self.chk_auto, self.chk_off):
+            c.setVisible(not downloading)
+        if avail:
+            self.btn_go.setDefault(True)
+
+    def set_progress(self, got, total):
+        self.bar.setValue(int(1000 * got / total) if total else 0)
+
+    def reject(self):
+        if self.win._dl is not None:  # 받는 중에 닫으면 받기를 취소
+            self.win.cancel_update()
+        super().reject()
+
+
 # ───────────────────────── 메인 창 ─────────────────────────
 
 class MainWindow(QMainWindow):
@@ -467,6 +601,7 @@ class MainWindow(QMainWindow):
         self._entries: list[core.Entry] = []
         self._quitting = False
         self._balloon_shown = False
+        self._init_update_state()
         self._build_ui()
         self._build_tray()
         self.refresh_launcher_status()
@@ -476,6 +611,7 @@ class MainWindow(QMainWindow):
         self.timer.setInterval(10000)  # 매번 작업 스케줄러·레지스트리·프로세스를 다 읽으므로 너무 잦지 않게
         self.timer.timeout.connect(self._auto_refresh)
         self.timer.start()
+        self._start_update_flow()
 
     # ── 트레이 ──
     @staticmethod
@@ -504,6 +640,9 @@ class MainWindow(QMainWindow):
         a_open.triggered.connect(self.bring_to_front)
         a_ref = menu.addAction('새로 고침')
         a_ref.triggered.connect(self.on_refresh_clicked)
+        if self._upd.enabled:
+            a_upd = menu.addAction('업데이트 확인')
+            a_upd.triggered.connect(lambda: (self.bring_to_front(), self.on_update_button()))
         menu.addSeparator()
         a_quit = menu.addAction('종료')
         a_quit.triggered.connect(self.quit_app)
@@ -528,6 +667,237 @@ class MainWindow(QMainWindow):
         if not self._fitted or not on_some_screen(self):
             self.fit_window()
         super().showEvent(ev)
+        # 트레이 상태에서 미뤄 둔 업데이트 알림·팝업은 창을 처음 열 때 보인다
+        if self._pending_msg:
+            msg, self._pending_msg = self._pending_msg, None
+            QTimer.singleShot(200, lambda: self.statusBar().showMessage(msg, 20000))
+        if self._pending_popup:
+            self._pending_popup = False
+            QTimer.singleShot(400, self.show_update_dialog)
+
+    # ── 업데이트 (UPDATE_PLAN.md) ──
+    def _init_update_state(self):
+        self._upd = updater.Updater()
+        self._ups = updater.load_settings(core.DATA_DIR)
+        self._upd_kind = None if self._upd.enabled else updater.DISABLED
+        self._upd_manifest = None
+        self._upd_checking = False
+        self._dl: DownloadWorker | None = None
+        self._dlg: UpdateDialog | None = None
+        self._pending_msg = None
+        self._pending_popup = False
+        self._auto_wait = 0
+        note = 'updated' if '--updated' in sys.argv else 'failed' if '--update-failed' in sys.argv else None
+        trying = int(self._ups.get('update_trying') or 0)
+        if trying and self._upd.enabled:
+            if self._upd.build < trying and note != 'failed':
+                note = 'failed'   # 설치를 시작했는데 판이 안 바뀜 → 실패로 보고 자동으로 다시 하지 않는다
+            self._ups['update_trying'] = 0
+            try:
+                updater.save_settings(core.DATA_DIR, self._ups)
+            except Exception:  # noqa: BLE001
+                pass
+        self._launch_note = note
+
+    def _build_version_widgets(self):
+        self.ver_label = QLabel(f'버전 {updater.version_text(self._upd.build)}')
+        self.btn_update = QPushButton('업데이트')
+        self.btn_update.clicked.connect(self.on_update_button)
+        self.btn_update.setVisible(self._upd.enabled)
+        self.statusBar().addPermanentWidget(self.ver_label)
+        self.statusBar().addPermanentWidget(self.btn_update)
+        self._paint_update_button()
+
+    def _paint_update_button(self):
+        if not hasattr(self, 'btn_update'):
+            return
+        if self._upd_kind == updater.AVAILABLE:
+            self.btn_update.setStyleSheet('QPushButton { background:#ffd54a; border:1px solid #d9a800; font-weight:600; }')
+            m = self._upd_manifest
+            self.btn_update.setToolTip(f'새 판이 있습니다 ({m.date})' if m else '새 판이 있습니다')
+        else:
+            self.btn_update.setStyleSheet('')
+            self.btn_update.setToolTip('눌러서 새 판을 확인합니다')
+
+    def _status(self, msg: str):
+        """창이 보이면 상태 줄에, 트레이 상태면 창을 열 때 보이게 미룬다."""
+        if self.isVisible():
+            self.statusBar().showMessage(msg, 20000)
+        else:
+            self._pending_msg = msg
+
+    def _start_update_flow(self):
+        if self._launch_note == 'updated':
+            msg = f'새 판으로 업데이트했습니다. (버전 {updater.version_text(self._upd.build)})'
+            core.log(msg)
+            self._status(msg)
+        elif self._launch_note == 'failed':
+            msg = '업데이트하지 못했습니다. 옛 판으로 켰습니다. 다음에 켤 때 다시 확인합니다.'
+            core.log(msg)
+            self._status(msg)
+        if not self._upd.enabled or self._ups['update_check_off']:
+            return
+        QTimer.singleShot(4000, lambda: self.check_update(startup_try=0))
+
+    def check_update(self, manual: bool = False, dialog: 'UpdateDialog | None' = None, startup_try: int | None = None):
+        """뒤에서 새 판을 확인한다. 켤 때(startup_try)는 실패하면 1분·5분 뒤 다시(로그온 직후 인터넷 대비)."""
+        if self._upd_checking:
+            return
+        self._upd_checking = True
+        if dialog is not None:
+            dialog.set_state(None, None)
+        w = Worker(self._upd.check, self)
+        self._workers.add(w)
+
+        def done(result, err):
+            self._workers.discard(w)
+            w.deleteLater()
+            self._upd_checking = False
+            kind, m = result if result else (updater.FAILED, None)
+            # 다시 확인하다 인터넷이 끊겼다고 이미 찾은 새 판을 잊지 않는다
+            if not (kind == updater.FAILED and self._upd_kind == updater.AVAILABLE):
+                self._upd_kind = kind
+            if m is not None:
+                self._upd_manifest = m
+            if kind == updater.AVAILABLE:
+                self._upd.note(f'새 판 있음: {m.version} (지금 {self._upd.build})')
+            self._paint_update_button()
+            if dialog is not None:
+                dialog.set_state(self._upd_kind, self._upd_manifest)
+                return
+            if manual:
+                self.show_update_dialog()
+                return
+            if startup_try is not None:
+                if kind == updater.FAILED and startup_try < 2:
+                    QTimer.singleShot((60_000, 300_000)[startup_try], lambda: self.check_update(startup_try=startup_try + 1))
+                    return
+                self._on_startup_result()
+
+        w.finished_with.connect(done)
+        w.start()
+
+    def _on_startup_result(self):
+        if self._upd_kind != updater.AVAILABLE:
+            return
+        auto = self._ups['update_auto'] and self._launch_note != 'failed'
+        if auto:
+            self._try_auto_install()
+        elif not self._ups['update_no_popup']:
+            if self.isVisible():
+                self.show_update_dialog()
+            else:
+                self._pending_popup = True
+
+    def _try_auto_install(self):
+        """자동 업데이트. 로그온 실행이 끝나지 않았거나 창에서 작업 중이면 30초마다 다시 보고(최대 20분), 넘으면 버튼만."""
+        if self._busy or core.logon_launching() or self._dl is not None or QApplication.activeModalWidget():
+            self._auto_wait += 1
+            if self._auto_wait <= 40:
+                QTimer.singleShot(30_000, self._try_auto_install)
+            return
+        core.log(f'새 판으로 업데이트합니다 ({self._upd_manifest.date})')
+        if self.isVisible():
+            self.show_update_dialog()
+            self._notify('새 판으로 업데이트합니다', 2000)
+            QTimer.singleShot(2000, lambda: self.start_update(self._dlg))
+        else:
+            self.start_update(None)
+
+    def on_update_button(self):
+        # 회색이어도 눌린다: 그 자리에서 다시 확인한 뒤 팝업(바로 설치하지 않음). 확인 끔이어도 이때는 확인한다.
+        if not self._upd.enabled:
+            return
+        self.check_update(manual=True)
+
+    def show_update_dialog(self):
+        if self._dlg is not None and self._dlg.isVisible():
+            self._dlg.raise_()
+            self._dlg.activateWindow()
+            return
+        self._dlg = UpdateDialog(self)
+        self._dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self._dlg.destroyed.connect(lambda *_: setattr(self, '_dlg', None))
+        self._dlg.show()
+
+    def start_update(self, dialog: 'UpdateDialog | None'):
+        m = self._upd_manifest
+        if m is None or self._upd_kind != updater.AVAILABLE or self._dl is not None:
+            return
+        reason = ''
+        if self._busy:
+            reason = '하던 작업이 끝난 뒤에 업데이트할 수 있습니다.'
+        elif core.logon_launching():
+            reason = '로그온 때 프로그램을 켜는 중입니다. 다 켠 뒤에 업데이트할 수 있습니다.'
+        if reason:
+            if dialog is not None:
+                show_warning(dialog, reason)
+            else:
+                core.log('업데이트 미룸: ' + reason)
+            return
+        self._dl = DownloadWorker(self._upd, m, self)
+        if dialog is not None:
+            dialog.set_state(self._upd_kind, m, downloading=True)
+            self._dl.progress.connect(dialog.set_progress)
+        self._dl.done.connect(lambda f, err: self._update_downloaded(f, err, dialog))
+        self._upd.note(f'받기 시작: {m.version}')
+        self._dl.start()
+
+    def cancel_update(self):
+        if self._dl is not None:
+            self._dl.cancel = True
+
+    def _update_downloaded(self, f, err, dialog):
+        dl, self._dl = self._dl, None
+        if dl is not None:
+            dl.wait(2000)
+            dl.deleteLater()
+        alive = dialog is not None and self._dlg is dialog and dialog.isVisible()
+        if err:
+            if err != 'cancel':
+                self._upd.note(f'업데이트 실패: {err}')
+                core.log(f'업데이트하지 못했습니다: {err}')
+                if alive:
+                    show_warning(dialog, f'업데이트하지 못했습니다.\n\n{err}')
+            if alive:
+                dialog.set_state(self._upd_kind, self._upd_manifest)
+            return
+        m = self._upd_manifest
+        self._ups['update_trying'] = m.version
+        try:
+            updater.save_settings(core.DATA_DIR, self._ups)
+        except Exception:  # noqa: BLE001
+            pass
+        def fail(e):
+            self._ups['update_trying'] = 0
+            try:
+                updater.save_settings(core.DATA_DIR, self._ups)
+            except Exception:  # noqa: BLE001
+                pass
+            self._upd.note(f'도우미를 띄우지 못함: {e}')
+            core.log(f'업데이트하지 못했습니다: 설치 도우미가 실행되지 않음 ({e})')
+            if alive:
+                show_warning(dialog, f'업데이트하지 못했습니다.\n\n설치 도우미가 실행되지 않았습니다. ({e})')
+                dialog.set_state(self._upd_kind, m)
+
+        try:
+            proc = self._upd.launch_installer(f, tray=not self.isVisible())
+        except Exception as e:  # noqa: BLE001
+            fail(e)
+            return
+
+        def go():
+            # 도우미(PowerShell)가 정책 등으로 곧바로 끝났으면 프로그램을 닫지 않는다(닫으면 아무도 다시 안 켬)
+            code = proc.poll()
+            if code is not None:
+                fail(f'종료 코드 {code}')
+                return
+            self._upd.note(f'설치 도우미 시작, 프로그램을 닫음 ({self._upd.build} → {m.version})')
+            core.log(f'업데이트 설치를 시작합니다 ({updater.version_text(self._upd.build)} → {m.date}). '
+                     '잠시 뒤 다시 켜집니다.')
+            self.quit_app()
+
+        QTimer.singleShot(1500, go)
 
     def fit_window(self):
         # 큰 화면은 72%x78%, 작은 화면(1280x720 상당 등)은 거의 꽉 차게 (목록이 너무 좁아지지 않게)
@@ -699,6 +1069,7 @@ class MainWindow(QMainWindow):
         root.addWidget(split, 1)
 
         self.statusBar().showMessage('준비')
+        self._build_version_widgets()
         self.update_buttons()
 
     # ── 상태 표시 ──

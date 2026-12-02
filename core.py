@@ -959,10 +959,44 @@ def launch_item(item: Item, watchers: list[threading.Thread] | None = None) -> s
     return result
 
 
+LAUNCHER_MUTEX = 'Local\\StartupManagerLauncher'  # 로그온 실행기·감시가 하나만 돌게 하는 잠금
+
+
+def launcher_alive() -> bool:
+    """로그온 실행기(--launch)나 감시(--watch)가 돌고 있는가. 작업 스케줄러 밖에서 켠 감시도 본다."""
+    import win32event
+    try:
+        h = win32event.OpenMutex(0x00100000, False, LAUNCHER_MUTEX)  # SYNCHRONIZE
+    except pywintypes.error:
+        return False
+    win32api.CloseHandle(h)
+    return True
+
+
+def logon_launching() -> bool:
+    """로그온 실행기가 아직 항목을 켜는 중인가(끝난 시각이 비어 있고 실행기가 살아 있음)."""
+    rec = load_last_run()
+    return bool(rec.get('started')) and not rec.get('finished') and launcher_alive()
+
+
+def watch_only() -> None:
+    """항목은 켜지 않고 감시만 한다(업데이트 뒤 다시 켤 때). 이미 감시가 돌고 있으면 그냥 끝낸다."""
+    import win32event
+    mutex = win32event.CreateMutex(None, False, LAUNCHER_MUTEX)
+    if win32api.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+        log('감시가 이미 돌고 있어 이번 실행은 그만둠')
+        return
+    record = load_last_run()
+    record.setdefault('items', {})
+    log('── 감시만 다시 시작 (업데이트 뒤) ──')
+    watch_loop(record)
+    del mutex
+
+
 def run_all() -> None:
     """로그온 때: 켜진 관리 항목을 순서대로 지연을 지키며 켠다."""
     import win32event
-    mutex = win32event.CreateMutex(None, False, 'Local\\StartupManagerLauncher')
+    mutex = win32event.CreateMutex(None, False, LAUNCHER_MUTEX)
     if win32api.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
         log('실행기가 이미 돌고 있어 이번 실행은 그만둠')
         return
@@ -1170,7 +1204,7 @@ def launcher_task_info() -> dict | None:
     except Exception:
         pass
     return {'enabled': bool(task.Enabled), 'last': str(task.LastRunTime),
-            'result': task_result_text(task.LastTaskResult), 'running': task.State == 4,
+            'result': task_result_text(task.LastTaskResult), 'running': task.State == 4 or launcher_alive(),
             'watching': load_last_run().get('watching', ''), 'path_ok': path_ok_,
             'task_dir': task_cmd, 'want_dir': _launcher_dir(want_path, want_args)}
 
