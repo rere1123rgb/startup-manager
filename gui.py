@@ -675,7 +675,7 @@ class MainWindow(QMainWindow):
             self._pending_popup = False
             QTimer.singleShot(400, self.show_update_dialog)
 
-    # ── 업데이트 (UPDATE_PLAN.md) ──
+    # ── 업데이트 ──
     def _init_update_state(self):
         self._upd = updater.Updater()
         self._ups = updater.load_settings(core.DATA_DIR)

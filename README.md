@@ -40,7 +40,7 @@ python gui.py              # 창
 python gui.py --tray       # 트레이로 시작
 python launcher.py         # 로그온 때 실행되는 부분 (창 없음)
 python build.py            # build_out\ 에 exe 폴더와 zip 생성 (PyInstaller, 판 번호 = 빌드 시각)
-python tests	est_updater.py   # 업데이트 시험
+python tests\test_updater.py   # 업데이트 시험
 ```
 
 ## 파일
