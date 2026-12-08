@@ -55,7 +55,7 @@ finally:
     info.unlink(missing_ok=True)
 
 out = WORK / 'dist' / 'StartupManager'
-shutil.copy(HERE / '사용법.txt', out / '사용법.txt')
+# 사용법은 블로그 글로 안내한다(zip 에 넣지 않음)
 zip_base = WORK / 'StartupManager'
 (out.parent / 'build-stamp.txt').write_text(str(STAMP), encoding='utf-8')
 shutil.make_archive(str(zip_base), 'zip', root_dir=out.parent, base_dir=out.name)

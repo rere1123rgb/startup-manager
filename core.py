@@ -10,6 +10,7 @@ import ctypes.wintypes as wt
 import datetime as dt
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -39,7 +40,8 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 CONFIG_PATH = DATA_DIR / 'config.json'
 LASTRUN_PATH = DATA_DIR / 'last_run.json'
 LOG_PATH = DATA_DIR / 'launcher.log'
-SELF_ITEM_NAME = '시작 관리자 (트레이)'
+SELF_ITEM_NAME = '시작 관리자 (이 프로그램)'
+OLD_SELF_ITEM_NAMES = ('시작 관리자 (트레이)',)  # 예전 이름 — 읽을 때 새 이름으로 바꾼다
 LAUNCHER_TASK = 'StartupManager'   # 로그온 때 launcher.py 를 켜는 작업 이름
 
 RUN_SUBKEY = r'Software\Microsoft\Windows\CurrentVersion\Run'
@@ -200,32 +202,242 @@ def process_cmdlines(exe_name: str, table: dict | None = None) -> dict[int, str 
 
 
 def find_pids(item: 'Item', table: dict | None = None) -> list[int]:
-    """관리 항목에 해당하는 실행 중 프로세스. 확인 글자(match)가 있으면 명령줄까지 본다."""
+    """관리 항목에 해당하는 실행 중 프로세스.
+    - 확인할 프로그램 이름(없으면 실행 파일 이름)으로 고르고,
+    - python 처럼 여럿이 같이 쓰는 이름이면 명령줄 글자(match, 보통 스크립트 이름 자동)로 좁히고,
+    - 창 제목(title)을 적었으면 그 글자가 든 창이 떠 있는 것만 같은 프로그램으로 본다.
+      확인할 프로그램 이름이 없으면 창 제목만으로 모든 프로그램에서 찾는다."""
     name = item.process_name().lower()
-    if not name:
+    title = (item.title or '').strip().lower()
+    game_dir = item.auto_dir().lower().rstrip('\\')
+    if not name and not title and not game_dir:
         return []
-    if not name.endswith('.exe'):
-        name += '.exe'
     table = table if table is not None else process_table()
-    pids = table.get(name, [])
-    match = item.match_text().lower()
-    if not pids or not match:
-        return list(pids)
-    found, unknown = [], []
-    for pid, cmd in process_cmdlines(name, table).items():
-        if cmd is None:
-            unknown.append(pid)
-        elif match in cmd.lower():
-            found.append(pid)
-    if not found and unknown:
-        # 명령줄을 못 읽은 같은 이름 프로세스가 있으면 '실행 중일 수 있음'으로 보고 켜지 않는다
+    if name:
+        if not name.endswith('.exe'):
+            name += '.exe'
+        pids = list(table.get(name, []))
+    elif game_dir:
+        # Steam 게임: 게임 설치 폴더 안의 실행 파일로 도는 것
+        pids = [pid for lst in table.values() for pid in lst
+                if process_path(pid).lower().startswith(game_dir + '\\')]
+    else:
+        pids = [pid for lst in table.values() for pid in lst]
+    if not pids:
+        return []
+    match = item.match_text().lower() if (name or game_dir) else ''
+    if match:
+        parts = [m.strip() for m in match.split(',') if m.strip()]
+        test = any if item.match_any else all
+        found, unknown = [], []
+        cmds = process_cmdlines(name, table) if name else {pid: process_cmdline(pid) for pid in pids}
+        for pid, cmd in cmds.items():
+            if cmd is None:
+                unknown.append(pid)
+            elif test(m in cmd.lower() for m in parts):
+                found.append(pid)
+        # 명령줄을 못 읽은 같은 이름 프로세스가 있으면 '실행 중일 수 있음'으로 본다
         # (잘못 판단해 계속 다시 켜면 관리자 권한 앱은 UAC 창이 반복해서 뜨므로, 안 켜는 쪽이 안전).
-        return unknown
-    return found
+        pids = found or unknown
+        if not pids:
+            return []
+    if title:
+        titles = window_titles(set(pids))
+        pids = [pid for pid in pids if any(title in t.lower() for t in titles.get(pid, []))]
+    return list(pids)
+
+
+GENERIC_EXES = PYTHON_EXES + ('cmd.exe', 'powershell.exe', 'pwsh.exe', 'java.exe', 'javaw.exe', 'node.exe',
+                              'wscript.exe', 'cscript.exe', 'rundll32.exe', 'mshta.exe', 'conhost.exe')
+# 켜서 찾기에서 후보로 보이지 않을 것(시스템이 덩달아 띄우는 것)
+NOISE_EXES = {'conhost.exe', 'svchost.exe', 'werfault.exe', 'runtimebroker.exe', 'dllhost.exe',
+              'backgroundtaskhost.exe', 'searchprotocolhost.exe', 'searchfilterhost.exe', 'smartscreen.exe',
+              'consent.exe', 'taskhostw.exe', 'comppkgsrv.exe', 'wmiprvse.exe', 'audiodg.exe', 'ctfmon.exe',
+              'sihost.exe', 'werfaultsecure.exe', 'msedgewebview2.exe', 'crashpad_handler.exe',
+              'steamwebhelper.exe', 'gameoverlayui.exe',
+              'textinputhost.exe', 'shellexperiencehost.exe', 'startmenuexperiencehost.exe',
+              'searchhost.exe', 'lockapp.exe', 'applicationframehost.exe'}
+
+
+def process_list() -> list[dict]:
+    """[{pid, ppid, name}] — 이름은 대소문자 그대로."""
+    k32 = ctypes.windll.kernel32
+    k32.CreateToolhelp32Snapshot.restype = wt.HANDLE
+    snap = k32.CreateToolhelp32Snapshot(0x2, 0)
+    out = []
+    entry = _PROCESSENTRY32W()
+    entry.dwSize = ctypes.sizeof(entry)
+    ok = k32.Process32FirstW(snap, ctypes.byref(entry))
+    while ok:
+        out.append({'pid': entry.th32ProcessID, 'ppid': entry.th32ParentProcessID, 'name': entry.szExeFile})
+        ok = k32.Process32NextW(snap, ctypes.byref(entry))
+    k32.CloseHandle(snap)
+    return out
+
+
+def process_path(pid: int) -> str:
+    """실행 파일 전체 경로(못 읽으면 '')."""
+    k32 = ctypes.windll.kernel32
+    h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return ''
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        size = wt.DWORD(1024)
+        if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+            return buf.value
+        return ''
+    finally:
+        k32.CloseHandle(h)
+
+
+def program_title(path: str) -> str:
+    """실행 파일의 '파일 설명'(예: Discord, 메모장). 없으면 파일 이름에서 .exe 를 뺀 것."""
+    try:
+        info = win32api.GetFileVersionInfo(path, '\VarFileInfo\Translation')
+        lang, cp = info[0]
+        desc = win32api.GetFileVersionInfo(path, f'\StringFileInfo\{lang:04x}{cp:04x}\FileDescription')
+        if desc and desc.strip():
+            return desc.strip()
+    except Exception:
+        pass
+    return Path(path).stem if path else ''
+
+
+def window_titles(pids: set[int] | None = None) -> dict[int, list[str]]:
+    """보이는 최상위 창의 제목 {pid: [제목, ...]} (제목 없는 창은 뺌). pids 가 None 이면 전부."""
+    out: dict[int, list[str]] = {}
+
+    def cb(hwnd, _):
+        if win32gui.IsWindowVisible(hwnd) and not win32gui.GetWindow(hwnd, win32con.GW_OWNER):
+            ex = win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE)
+            if not ex & win32con.WS_EX_TOOLWINDOW:
+                pid = win32process.GetWindowThreadProcessId(hwnd)[1]
+                if pids is None or pid in pids:
+                    title = win32gui.GetWindowText(hwnd).strip()
+                    if title:
+                        out.setdefault(pid, []).append(title)
+        return True
+
+    win32gui.EnumWindows(cb, None)
+    return out
+
+
+def steam_libraries() -> list[Path]:
+    """Steam 라이브러리 폴더들(기본 Steam 폴더 + libraryfolders.vdf 에 적힌 것)."""
+    import re
+    root = Path(steam_exe()).parent
+    libs = [root]
+    try:
+        vdf = (root / 'steamapps' / 'libraryfolders.vdf').read_text(encoding='utf-8', errors='replace')
+        for m in re.findall(r'"path"\s+"([^"]+)"', vdf):
+            lib = Path(m.replace('\\\\', '\\'))
+            if lib not in libs:
+                libs.append(lib)
+    except OSError:
+        pass
+    return libs
+
+
+def steam_game_from_path(exe_path: str) -> tuple[int, str]:
+    """실행 중인 게임의 실행 파일 경로로 Steam AppId 와 게임 이름을 찾는다(설치 정보 appmanifest 이용). 못 찾으면 (0, '')."""
+    import re
+    low = (exe_path or '').lower()
+    if not low:
+        return 0, ''
+    for lib in steam_libraries():
+        apps = lib / 'steamapps'
+        common = str(apps / 'common').lower().rstrip('\\') + '\\'
+        if not low.startswith(common):
+            continue
+        for acf in apps.glob('appmanifest_*.acf'):
+            try:
+                text = acf.read_text(encoding='utf-8', errors='replace')
+            except OSError:
+                continue
+            d = re.search(r'"installdir"\s+"([^"]+)"', text)
+            a = re.search(r'"appid"\s+"(\d+)"', text)
+            n = re.search(r'"name"\s+"([^"]+)"', text)
+            if d and a and low.startswith(common + d.group(1).lower() + '\\'):
+                return int(a.group(1)), (n.group(1) if n else '')
+    return 0, ''
+
+
+_STEAM_DIR_CACHE: dict[int, tuple[float, str]] = {}
+
+
+def steam_install_dir_cached(appid: int) -> str:
+    """steam_install_dir 를 5분 동안 기억해 둔다(감시가 자주 부르므로)."""
+    now = time.time()
+    hit = _STEAM_DIR_CACHE.get(appid)
+    if hit and now - hit[0] < 300:
+        return hit[1]
+    d = steam_install_dir(appid)
+    _STEAM_DIR_CACHE[appid] = (now, d)
+    return d
+
+
+def steam_install_dir(appid: int) -> str:
+    """Steam 게임 설치 폴더(appmanifest 의 installdir). 못 찾으면 ''."""
+    import re
+    for lib in steam_libraries():
+        acf = lib / 'steamapps' / f'appmanifest_{appid}.acf'
+        try:
+            m = re.search(r'"installdir"\s+"([^"]+)"', acf.read_text(encoding='utf-8', errors='replace'))
+        except OSError:
+            continue
+        if m:
+            return str(lib / 'steamapps' / 'common' / m.group(1))
+    return ''
+
+
+def task_exe_path(task_name: str) -> str:
+    try:
+        task = _task_service().GetFolder('\\').GetTask(task_name)
+        for a in task.Definition.Actions:
+            if a.Type == 0 and a.Path:
+                return os.path.expandvars(a.Path.strip('"'))
+    except Exception:
+        pass
+    return ''
+
+
+def item_home_dir(item: 'Item') -> str:
+    """이 항목이 켜는 프로그램이 있을 법한 폴더(켜서 찾기에서 '이미 실행 중' 후보를 고를 때)."""
+    if item.type == 'exe' and item.path:
+        return str(Path(item.path).parent)
+    if item.type == 'steam' and item.appid:
+        return steam_install_dir(item.appid)
+    if item.type == 'task' and item.task:
+        exe = task_exe_path(item.task)
+        return str(Path(exe).parent) if exe else ''
+    return ''
+
+
+def suggest_match(pid: int, name: str, same_name_count: int) -> str:
+    """고른 프로세스를 같은 이름 프로세스들과 구분할 글자. 필요 없으면 ''."""
+    low = name.lower()
+    if low not in GENERIC_EXES and same_name_count <= 1:
+        return ''
+    cmd = process_cmdline(pid) or ''
+    if cmd:
+        _, args = split_command(cmd)
+        toks = args.replace('"', ' ').split()
+        # 1) 스크립트 파일 이름 (powershell -File x.ps1, pythonw x.pyw, cmd /c x.bat, node x.js …)
+        for tok in toks:
+            if tok.lower().endswith(('.ps1', '.py', '.pyw', '.js', '.vbs', '.jar', '.bat', '.cmd', '.ahk')):
+                return Path(tok).name
+        # 2) 옵션(- / 로 시작)이 아닌 값 중 가장 긴 것 — -NoProfile 같은 공통 옵션이나 숫자는 구분에 쓸모없다
+        plain = [t for t in toks if not t.startswith(('-', '/'))]
+        if plain:
+            best = max(plain, key=len)
+            return Path(best).name or best
+    titles = window_titles({pid}).get(pid, [])
+    return titles[0] if titles else ''
 
 
 def item_running(item: 'Item', table: dict | None = None) -> bool | None:
-    if not item.process_name():
+    if not item.can_check():
         return None
     return bool(find_pids(item, table))
 
@@ -326,7 +538,9 @@ class Item:
     window: str = 'normal'        # normal | minimized
     enabled: bool = True
     origin: dict | None = None    # 옮겨 오기 전 출처 {'source': 'run_hkcu', 'name': 'MyApp'}
-    match: str = ''               # 명령줄에 이 글자가 들어 있는 프로세스만 '같은 프로그램'으로 봄 (예: my_script.py)
+    match: str = ''               # (화면에 없음) 명령줄에 이 글자가 든 것만 같은 프로그램으로 봄. 보통 비움 → python 은 스크립트 이름 자동
+    title: str = ''               # 창 제목: 이 글자가 든 창이 떠 있으면 켜져 있는 것으로 봄 (예: 파일 탐색기)
+    match_any: bool = False       # 구분 글자를 쉼표로 여러 개 적었을 때: False=전부 들어 있어야, True=하나라도
     restart: bool = False         # 꺼지면 다시 켜기 (실행기가 주기적으로 확인)
     check_path: str = ''          # 이 경로가 있어야 정상으로 봄 (예: Z:\). 프로세스는 있는데 경로가 없으면 끄고 다시 켬
     check_every: int = 0          # 꺼졌는지 확인하는 주기(초). 0이면 기본값 WATCH_INTERVAL
@@ -346,6 +560,16 @@ class Item:
                 return ''
             return Path(self.path).name
         return ''
+
+    def auto_dir(self) -> str:
+        """Steam 게임인데 확인할 프로그램을 비워 뒀으면, 게임 설치 폴더(그 안에서 도는 프로그램을 이 게임으로 본다)."""
+        if self.type != 'steam' or self.process or self.appid <= 0:
+            return ''
+        return steam_install_dir_cached(int(self.appid))
+
+    def can_check(self) -> bool:
+        """켜져 있는지 알아볼 수 있는가(확인할 프로그램 이름, 창 제목, 또는 Steam 게임 폴더)."""
+        return bool(self.process_name() or (self.title or '').strip() or self.auto_dir())
 
     def match_text(self) -> str:
         """명령줄 확인 글자. 직접 정한 게 없고 python 항목이면 스크립트 파일 이름을 쓴다."""
@@ -384,7 +608,11 @@ def load_items() -> list[Item]:
         return []
     data = json.loads(CONFIG_PATH.read_text(encoding='utf-8'))
     known = Item.__dataclass_fields__.keys()
-    return [Item(**{k: v for k, v in raw.items() if k in known}) for raw in data.get('items', [])]
+    items = [Item(**{k: v for k, v in raw.items() if k in known}) for raw in data.get('items', [])]
+    for it in items:
+        if it.name in OLD_SELF_ITEM_NAMES:  # 시작 관리자 자신의 예전 이름 → 새 이름 (다음 저장 때 파일에도 반영)
+            it.name = SELF_ITEM_NAME
+    return items
 
 
 def save_items(items: list[Item]) -> None:
@@ -417,7 +645,11 @@ class Entry:
     command: str
     enabled: bool
     running: bool | None     # 알 수 없으면 None
-    detail: str = ''         # 마지막 실행 결과 등
+    detail: str = ''         # (옛 표시·툴팁용) 설정 · 마지막 실행
+    opts: str = ''           # 설정 열: 대기·최소화·다시 켜기 / 작업의 트리거
+    last: str = ''           # 마지막 실행 열: '오늘 09:31 · 켰음'
+    last_time: str = ''      # 정렬용 'YYYY-MM-DD HH:MM:SS'
+    opts_tip: str = ''       # 설정 열 툴팁: 모든 설정을 풀어서
     process: str = ''        # 실행 중 판단에 쓴 프로세스 이름
     managed_id: str = ''     # source == managed 일 때 Item.id
     adopted_by: str = ''     # 관리 실행기로 옮겨진 원래 항목이면 그 Item.id
@@ -487,13 +719,82 @@ def resolve_shortcut(path: Path) -> tuple[str, str, str]:
         return str(path), '', ''
 
 
-_TASK_RESULT = {0: '성공', 0x41301: '실행 중', 0x41303: '아직 실행 안 됨', 0x41306: '사용자가 종료',
-                0x8004131F: '이미 실행 중이라 건너뜀', 1: '오류 (코드 1)', 2: '오류 (코드 2)'}
+_TASK_RESULT = {0: '성공', 0x41301: '실행 중', 0x41303: '아직 실행 안 됨', 0x41306: '사용자가 끝냄',
+                0x8004131F: '이미 실행 중이라 건너뜀', 0x40010004: '강제로 끝남',
+                0xC000013A: '강제로 끝남(종료·로그오프)', 0x800710E0: '거부됨(권한·조건)',
+                0x80070002: '실행 파일 없음', 0x8007010B: '작업 폴더 없음'}
 
 
 def task_result_text(code: int) -> str:
     code &= 0xFFFFFFFF
-    return _TASK_RESULT.get(code, f'코드 0x{code:X}')
+    if code in _TASK_RESULT:
+        return _TASK_RESULT[code]
+    if code < 0x10000:
+        # 작업이 켠 프로그램이 0 이 아닌 값으로 끝남. 프로그램마다 뜻이 달라 꼭 실패는 아니다
+        return f'종료 코드 {code} (오류일 수 있음)'
+    return f'실패 (코드 0x{code:X})'
+
+
+_NET_START = re.compile(r'^(?:"?[^"]*\\)?net(?:\.exe)?"?\s+start\s+"?([^"]+?)"?\s*$', re.IGNORECASE)
+
+
+def _service_running(name: str) -> bool:
+    try:
+        import win32service
+        import win32serviceutil
+        return win32serviceutil.QueryServiceStatus(name)[1] == win32service.SERVICE_RUNNING
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def task_result_for(code: int, actions: list[str]) -> str:
+    """작업의 마지막 결과. 'net start 서비스' 작업이 2 로 끝났는데 그 서비스가 지금 돌고 있으면
+    서비스가 이미 켜져 있었던 것(net 은 이미 켜져 있어도 2 를 돌려줌)이라 정상으로 본다."""
+    code &= 0xFFFFFFFF
+    if code == 2 and len(actions) == 1:
+        m = _NET_START.match(actions[0].strip())
+        if m and _service_running(m.group(1)):
+            return '이미 켜져 있었음 (정상)'
+    return task_result_text(code)
+
+
+def when_text(stamp: str) -> str:
+    """'2026-12-08 09:31:19' → '오늘 09:31' / '어제 09:31' / '12-07 09:31' / '2025-12-07 09:31'."""
+    try:
+        t = dt.datetime.strptime(stamp[:16], '%Y-%m-%d %H:%M')
+    except Exception:
+        return stamp
+    today = dt.date.today()
+    if t.date() == today:
+        return f'오늘 {t:%H:%M}'
+    if t.date() == today - dt.timedelta(days=1):
+        return f'어제 {t:%H:%M}'
+    if t.year == today.year:
+        return f'{t:%m-%d %H:%M}'
+    return f'{t:%Y-%m-%d %H:%M}'
+
+
+def result_text(result: str) -> str:
+    """실행 기록에 남은 짧은 결과를 읽기 쉬운 말로. ('켬' → '켰음', '다시 켬: 켬' → '꺼져 있어 다시 켰음')"""
+    r = str(result or '').strip()
+
+    def one(x: str) -> str:
+        if x == '켬':
+            return '켰음'
+        if x == '켬 (최소화)':
+            return '켰음 (최소화)'
+        if x == '이미 실행 중 (건너뜀)':
+            return '이미 실행 중이라 건너뜀'
+        return x
+
+    if r.startswith('다시 켬: '):
+        rest = r[len('다시 켬: '):]
+        if rest.startswith('실패'):
+            return '다시 켜기 ' + rest
+        if rest.startswith('이미 실행 중'):
+            return '다시 켜려 했으나 이미 실행 중'
+        return '꺼져 있어 다시 ' + one(rest)
+    return one(r)
 
 
 def _task_service():
@@ -513,24 +814,59 @@ def _task_entries(table) -> list[Entry]:
         for action in definition.Actions:
             if action.Type == 0:  # 실행 동작
                 actions.append(f'{action.Path} {action.Arguments or ""}'.strip())
-        trig_names = {1: '시간', 2: '매일', 3: '매주', 4: '매월', 5: '매월(요일)', 6: '유휴', 7: '등록',
-                      8: '부팅', 9: '로그온', 11: '세션 상태'}
-        triggers = [trig_names.get(t.Type, str(t.Type)) for t in definition.Triggers]
+        trig_names = {1: '한 번', 2: '매일', 3: '매주', 4: '매월', 5: '매월', 6: '유휴 때', 7: '등록 때',
+                      8: '부팅 때', 9: '로그온 때', 11: '잠금·연결 때'}
+        triggers = []
+        for t in definition.Triggers:  # 같은 종류가 여럿이면 한 번만
+            label = trig_names.get(t.Type, '기타 조건')
+            if label not in triggers:
+                triggers.append(label)
         last = task.LastRunTime
-        last_text = ''
+        stamp = ''
         try:
             if last and last.year > 1999:
-                last_text = last.strftime('%Y-%m-%d %H:%M')
+                stamp = last.strftime('%Y-%m-%d %H:%M:%S')
         except Exception:
             pass
-        detail = f'트리거: {", ".join(triggers) or "없음 (다른 곳에서 호출)"}'
-        if last_text:
-            detail += f' · 마지막 {last_text} {task_result_text(task.LastTaskResult)}'
+        opts = '·'.join(triggers) if triggers else '정해진 때 없음'
+        last_text = f'{when_text(stamp)} · {task_result_for(task.LastTaskResult, actions)}' if stamp else '기록 없음'
         highest = definition.Principal.RunLevel == 1
         entries.append(Entry(key=f'task:{name}', source='task', name=name, command=' / '.join(actions),
-                             enabled=bool(task.Enabled), running=(task.State == 4), detail=detail,
+                             enabled=bool(task.Enabled), running=(task.State == 4),
+                             detail=f'{opts} · {last_text}', opts=opts, last=last_text, last_time=stamp,
                              needs_admin=highest))
     return entries
+
+
+def item_settings_text(it: 'Item') -> str:
+    """설정 칸 툴팁: 실제로 쓰이는 값만 짧게(기본값·안 쓰이는 값은 뺌). 대기·최소화·다시 켜기는 칸에 이미 보이니 뺀다."""
+    lines = []
+    if it.type == 'exe':
+        lines.append(f'실행 파일: {it.path}')
+        if it.args:
+            lines.append(f'인수: {it.args}')
+        if it.workdir:
+            lines.append(f'작업 폴더: {it.workdir}')
+    elif it.type == 'steam':
+        lines.append(f'Steam AppId: {it.appid}')
+    else:
+        lines.append(f'작업: {it.task}')
+    if it.process == '-':
+        lines.append('중복 확인 안 함')
+    else:
+        pn = it.process_name()
+        if pn:
+            lines.append(f'확인할 프로그램: {pn}' + ('' if it.process else ' (자동)'))
+        elif it.auto_dir():
+            lines.append('확인할 프로그램: 게임 폴더에서 도는 프로그램 (자동)')
+        mt = it.match_text()
+        if mt:
+            many = len([m for m in mt.split(',') if m.strip()]) > 1
+            lines.append(f'구분 글자: {mt}' + ('' if it.match else ' (자동)')
+                         + ((' (하나라도)' if it.match_any else ' (모두)') if many else ''))
+    if (it.title or '').strip():
+        lines.append(f'창 제목: {it.title.strip()}')
+    return chr(10).join(lines)
 
 
 def list_entries() -> list[Entry]:
@@ -545,20 +881,24 @@ def list_entries() -> list[Entry]:
     last = load_last_run().get('items', {})
     for it in items:
         rec = last.get(it.id)
-        detail = f'마지막 {rec["time"]} {rec["result"]}' if rec else '아직 실행 기록 없음'
         opts = []
         if it.delay:
-            opts.append(f'{it.delay}초 기다린 뒤 켬')
+            opts.append(f'{it.delay}초 뒤')
         if it.window == 'minimized':
             opts.append('최소화')
         if it.restart:
-            opts.append(f'꺼지면 다시 켬({interval_text(it.watch_interval())}마다 확인)')
-        if it.check_path:
+            opts.append(f'꺼지면 다시 켬({interval_text(it.watch_interval())}마다)')
+        if it.check_path and it.restart:  # 확인할 경로는 다시 켜기를 켰을 때만 쓰인다
             opts.append(f'{it.check_path} 확인')
+        opts_text = ' · '.join(opts)
+        opts_tip = item_settings_text(it)
         if rec and str(rec.get('result', '')).startswith(STOPPED_PREFIX):
-            detail = f'{rec["result"]} · {rec["time"]}'  # 경고는 잘리지 않게 맨 앞에
-        elif opts:
-            detail = '[' + ', '.join(opts) + '] ' + detail
+            last_text = f'{rec["result"]} · {when_text(rec["time"])}'  # 경고는 잘리지 않게 맨 앞에
+        elif rec:
+            last_text = f'{when_text(rec["time"])} · {result_text(rec["result"])}'
+        else:
+            last_text = '기록 없음'
+        detail = f'{opts_text} · {last_text}' if opts_text else last_text
         proc = it.process_name()
         try:
             running = item_running(it, table)
@@ -566,7 +906,9 @@ def list_entries() -> list[Entry]:
             running = None
         entries.append(Entry(key=f'managed:{it.id}', source='managed', name=it.name, command=it.describe(),
                              enabled=it.enabled, running=running,
-                             detail=detail, process=proc, managed_id=it.id))
+                             detail=detail, opts=opts_text, last=last_text,
+                             last_time=(rec or {}).get('time', ''), opts_tip=opts_tip,
+                             process=proc, managed_id=it.id))
 
     # 레지스트리 Run
     for source in ('run_hkcu', 'run_hklm', 'run_hklm32'):
@@ -901,7 +1243,7 @@ def _wait_item(item: Item, seconds: int) -> bool:
 
 def launch_item(item: Item, watchers: list[threading.Thread] | None = None) -> str:
     """항목 하나를 켠다. 결과 문구를 돌려준다. 이미 켜져 있으면 다시 켜지 않는다."""
-    proc = item.process_name()
+    proc = item.can_check()
     if proc and find_pids(item):
         log(f'{item.name}: 이미 실행 중이라 건너뜀')
         return '이미 실행 중 (건너뜀)'
@@ -1029,7 +1371,7 @@ WATCH_INTERVAL = 60          # 기본 감시 주기 (초). 항목마다 check_ev
 WATCH_TICK = 5               # 감시 루프가 깨어나는 간격 (초)
 RESTART_LIMIT = 5            # RESTART_WINDOW 안에 이만큼 다시 켜면
 RESTART_WINDOW = 600         # (초)
-RESTART_PAUSE = 1800         # 이 시간 동안 다시 켜기를 쉰다 (계속 죽는 프로그램 무한 재시작 방지)
+RESTART_PAUSE = 1800         # 이 시간 동안 다시 켜기를 쉰다 (계속 꺼지는 프로그램 무한 재시작 방지)
 VERIFY_WAITS = (30, 60, 120)  # 다시 켠 뒤 떴는지 확인하는 간격 (초). 끝까지 안 보이면 감시를 멈춤
 STOPPED_PREFIX = '⚠ 감시 멈춤'
 
@@ -1123,8 +1465,8 @@ def _verify_one(item: Item, st: dict, now: float, sig: str) -> str:
     total = interval_text(sum(VERIFY_WAITS))
     if not pids:
         log(f'{item.name}: 다시 켜고 {total} 넘게 기다렸지만 안 보여 감시를 멈춤 '
-            f'(이미 켜져 있는데 못 알아보는 것일 수 있음. 프로세스 이름·명령줄 확인 설정을 확인하세요)')
-        return f'{STOPPED_PREFIX}: 다시 켰는데도 안 보임 (프로세스 이름·명령줄 확인 설정 확인 필요)'
+            f'(이미 켜져 있는데 못 알아보는 것일 수 있음). 설정 창의 [실행 중인 프로그램에서 고르기…] → [실행 파일 실행해보기]로 실제로 떠 있는 프로그램을 고르세요. powershell·python 처럼 스크립트를 띄우는 프로그램이면 구분 글자(스크립트 이름)도 함께 채워집니다.')
+        return f'{STOPPED_PREFIX}: 다시 켰는데도 안 보임 — 설정의 [실행 중인 프로그램에서 고르기…]로 다시 지정하세요'
     st['stopped_path'] = True
     st['last_check'] = now
     log(f'{item.name}: 다시 켜고 {total} 넘게 기다렸지만 {item.check_path} 가 돌아오지 않아 감시를 멈춤 '
@@ -1133,8 +1475,8 @@ def _verify_one(item: Item, st: dict, now: float, sig: str) -> str:
 
 
 def _watch_one(item: Item, st: dict) -> str:
-    if not item.process_name():
-        return ''  # 프로세스를 알 수 없으면 살아 있는지 판단 못 함
+    if not item.can_check():
+        return ''  # 이름도 창 제목도 없으면 살아 있는지 판단 못 함
     pids = find_pids(item)
     ok_path = path_ok(item.check_path)
     if pids and ok_path:
@@ -1161,7 +1503,7 @@ def _watch_one(item: Item, st: dict) -> str:
         st['paused_until'] = now + RESTART_PAUSE
         st['restarts'] = []
         log(f'{item.name}: {RESTART_WINDOW // 60}분 동안 {RESTART_LIMIT}번 넘게 다시 켜서 '
-            f'{RESTART_PAUSE // 60}분 쉼 (계속 죽는 것 같음)')
+            f'{RESTART_PAUSE // 60}분 쉼 (계속 꺼지는 것 같음)')
         return f'다시 켜기 잠시 멈춤 ({RESTART_PAUSE // 60}분)'
     log(f'{item.name}: {reason} → 다시 켬')
     st['relaunch_reason'] = reason
@@ -1241,17 +1583,18 @@ def register_launcher() -> None:
 
 
 def ensure_self_item() -> None:
-    """관리 항목 맨 앞에 '시작 관리자 (트레이)'를 두고, 프로그램 위치가 바뀌었으면 경로를 고친다."""
+    """관리 항목 맨 앞에 시작 관리자 자신의 항목을 두고, 프로그램 위치가 바뀌었으면 경로를 고친다."""
     if FROZEN:
         path, args = sys.executable, '--tray'
     else:
         path, args = pythonw_path(), f'"{APP_DIR / "gui.py"}" --tray'
     items = load_items()
-    me = next((it for it in items if it.name == SELF_ITEM_NAME), None)
+    me = next((it for it in items if it.name in (SELF_ITEM_NAME,) + OLD_SELF_ITEM_NAMES), None)
     if me is None:
         items.insert(0, Item(name=SELF_ITEM_NAME, type='exe', path=path, args=args,
                              workdir=str(APP_DIR), process='-'))
     else:
+        me.name = SELF_ITEM_NAME
         me.type, me.path, me.args, me.workdir, me.process = 'exe', path, args, str(APP_DIR), '-'
     save_items(items)
 

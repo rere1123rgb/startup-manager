@@ -95,6 +95,9 @@ SETTING_DEFAULTS = {
     'update_auto': False,          # 자동으로 업데이트하기
     'update_check_off': False,     # 새 판 확인하지 않기(인터넷 접속 안 함)
     'update_trying': 0,            # 설치를 시작한 판 번호(설치가 실제로 됐는지 다음에 켤 때 본다)
+    'easy_mode': True,             # 쉬운 사용 모드(안내 문구·쉬운 말 기록·명령 열 숨김). 처음 받으면 켜짐
+    'col_widths': [],              # 사용자가 직접 바꾼 메인 목록 열 폭(비면 내용에 맞춰 자동)
+    'col_widths_easy': [],         # 같은 것, 쉬운 사용 모드용(명령 열이 없어 폭 배분이 다름)
 }
 
 
