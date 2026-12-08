@@ -1388,7 +1388,7 @@ class UpdateDialog(QDialog):
             self.title.setText('새 판을 받는 중입니다…')
             self.detail.setText('다 받으면 프로그램이 잠깐 꺼졌다가 새 판으로 다시 켜집니다.')
         elif kind == updater.AVAILABLE and m:
-            self.title.setText(f'새 판이 있습니다: {m.date}')
+            self.title.setText(f'새 판이 있습니다: {updater.version_text(m.version)}')
             self.detail.setText(f'{m.note}.\n지금 판: {updater.version_text(self.win._upd.build)}')
         elif kind == updater.NONE:
             self.title.setText('지금이 최신판입니다.')
@@ -1551,7 +1551,7 @@ class MainWindow(QMainWindow):
         if self._upd_kind == updater.AVAILABLE:
             self.btn_update.setStyleSheet('QPushButton { background:#ffd54a; border:1px solid #d9a800; font-weight:600; }')
             m = self._upd_manifest
-            self.btn_update.setToolTip(f'새 판이 있습니다 ({m.date})' if m else '새 판이 있습니다')
+            self.btn_update.setToolTip(f'새 판이 있습니다 ({updater.version_text(m.version)})' if m else '새 판이 있습니다')
         else:
             self.btn_update.setStyleSheet('')
             self.btn_update.setToolTip('눌러서 새 판을 확인합니다')
@@ -1633,7 +1633,7 @@ class MainWindow(QMainWindow):
             if self._auto_wait <= 40:
                 QTimer.singleShot(30_000, self._try_auto_install)
             return
-        core.log(f'새 판으로 업데이트합니다 ({self._upd_manifest.date})')
+        core.log(f'새 판으로 업데이트합니다 ({updater.version_text(self._upd_manifest.version)})')
         if self.isVisible():
             self.show_update_dialog()
             self._notify('새 판으로 업데이트합니다', 2000)
@@ -1730,7 +1730,7 @@ class MainWindow(QMainWindow):
                 fail(f'종료 코드 {code}')
                 return
             self._upd.note(f'설치 도우미 시작, 프로그램을 닫음 ({self._upd.build} → {m.version})')
-            core.log(f'업데이트 설치를 시작합니다 ({updater.version_text(self._upd.build)} → {m.date}). '
+            core.log(f'업데이트 설치를 시작합니다 ({updater.version_text(self._upd.build)} → {updater.version_text(m.version)}). '
                      '잠시 뒤 다시 켜집니다.')
             self.quit_app()
 
