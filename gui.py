@@ -1773,14 +1773,26 @@ class MainWindow(QMainWindow):
         widths[0] = min(max(name_content, int(avail * 0.18)), int(avail * 0.34))
         if self.tree.isColumnHidden(5):
             # 명령 열을 숨겼으면(쉬운 사용 모드): 자동 실행·지금·마지막 실행은 내용만큼, 남는 폭은 이름과 설정이 나눠 쓴다
-            # (마지막 실행 열은 머리글이 늘이는 열이라, 셈이 조금 어긋나도 그 열이 흡수해 가로 스크롤이 생기지 않는다)
             rest = avail - widths[1] - widths[2] - widths[4] - 8
             widths[0] = max(120, int(rest * 0.55))
             widths[3] = max(90, rest - widths[0])
             self._sizing = True
             try:
-                for i in range(4):
+                for i in range(5):
                     self.tree.setColumnWidth(i, widths[i])
+                # 숨긴 명령 열이 '마지막 열'이라 머리글이 마지막 실행 열을 늘이거나 줄여 주지 않는다 →
+                # 보이는 폭을 넘으면 설정·이름 열에서 줄이고, 남으면 마지막 실행 열에 더한다(가로 스크롤 막대 방지)
+                if self.isVisible():
+                    vp = self.tree.viewport().width()
+                    diff = self.tree.header().length() - vp
+                    for i in (3, 0):
+                        if diff <= 0:
+                            break
+                        cut = min(diff, max(0, self.tree.columnWidth(i) - 90))
+                        self.tree.setColumnWidth(i, self.tree.columnWidth(i) - cut)
+                        diff -= cut
+                    if diff < 0:
+                        self.tree.setColumnWidth(4, self.tree.columnWidth(4) - diff)
             finally:
                 self._sizing = False
             return
