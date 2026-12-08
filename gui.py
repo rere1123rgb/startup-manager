@@ -1401,7 +1401,9 @@ class UpdateDialog(QDialog):
             self.detail.setText('')
         else:
             self.title.setText('새 판을 확인하지 못했습니다.')
-            self.detail.setText('인터넷 연결을 확인한 뒤 [다시 확인]을 눌러 주세요.')
+            why = self.win._upd.last_error
+            self.detail.setText('인터넷 연결을 확인한 뒤 [다시 확인]을 눌러 주세요.'
+                                + (f'\n(자세한 원인: {why})' if why else ''))
         self.bar.setVisible(downloading)
         avail = kind == updater.AVAILABLE and not downloading
         self.btn_go.setVisible(avail)
@@ -1746,7 +1748,24 @@ class MainWindow(QMainWindow):
         self.autosize_columns()
         h = max(300, self.height() - 200)
         log_h = min(int(h * 0.26), 220) if h >= 700 else int(h * 0.17)
+        saved = self._ups.get('log_height', 0)
+        if saved > 0:
+            log_h = max(90, min(saved, h - 200))
         self._split.setSizes([h - log_h, log_h])
+
+    def _on_split_moved(self, *_):
+        if not hasattr(self, '_split_save_timer'):
+            self._split_save_timer = QTimer(self)
+            self._split_save_timer.setSingleShot(True)
+            self._split_save_timer.timeout.connect(self._save_log_height)
+        self._split_save_timer.start(600)
+
+    def _save_log_height(self):
+        self._ups['log_height'] = self._split.sizes()[1]
+        try:
+            updater.save_settings(core.DATA_DIR, self._ups)
+        except Exception:  # noqa: BLE001
+            pass
 
     def autosize_columns(self):
         """열 폭: 이름은 넉넉하게, 자동 실행·지금·설정·마지막 실행은 내용에 맞게, 명령은 남는 폭 전부.
@@ -2055,6 +2074,14 @@ class MainWindow(QMainWindow):
         split.setStretchFactor(0, 4)
         split.setStretchFactor(1, 1)
         split.setSizes([480, 170])
+        # 실행 기록 크기는 경계를 끌어 바꾼다: 잡기 쉽게 두껍게, 올리면 색이 바뀌게. 바꾼 높이는 기억한다
+        split.setChildrenCollapsible(False)
+        split.setHandleWidth(10)
+        split.setStyleSheet('QSplitter::handle:vertical { background:#e5e7eb; border-top:1px solid #d1d5db;'
+                            ' border-bottom:1px solid #d1d5db; margin:2px 0; }'
+                            'QSplitter::handle:vertical:hover { background:#bcd0f5; border-color:#8fb0ea; }')
+        split.handle(1).setToolTip('위아래로 끌면 실행 기록 칸의 크기를 바꿀 수 있습니다')
+        split.splitterMoved.connect(self._on_split_moved)
         self._split = split
         root.addWidget(split, 1)
 

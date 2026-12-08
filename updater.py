@@ -101,6 +101,7 @@ SETTING_DEFAULTS = {
     'easy_mode': True,             # 쉬운 사용 모드(안내 문구·쉬운 말 기록·명령 열 숨김). 처음 받으면 켜짐
     'col_widths': [],              # 사용자가 직접 바꾼 메인 목록 열 폭(비면 내용에 맞춰 자동)
     'col_widths_easy': [],         # 같은 것, 쉬운 사용 모드용(명령 열이 없어 폭 배분이 다름)
+    'log_height': 0,               # 사용자가 끌어 바꾼 실행 기록 칸 높이(0이면 창 크기에 맞춰 자동)
 }
 
 
@@ -183,10 +184,12 @@ class Updater:
                 text = res.read(1 << 20).decode('utf-8', errors='replace')
         except Exception as e:  # noqa: BLE001
             self.last_error = repr(e)[:200]
+            self.note(f'확인 실패: {self.last_error}')
             return FAILED, None
         m = Manifest.parse(text)
         if m is None:
             self.last_error = '판 정보 형식이 맞지 않음'
+            self.note(f'확인 실패: {self.last_error}')
             return FAILED, None
         return (AVAILABLE if m.newer_than(self.build) else NONE), m
 
