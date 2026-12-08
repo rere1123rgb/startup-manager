@@ -22,6 +22,7 @@ import updater
 APP_TITLE = '시작 관리자'
 SERVER_NAME = 'StartupManagerGuiSingleInstance'
 ROLE_ENTRY = Qt.ItemDataRole.UserRole
+ROLE_GROUP = Qt.ItemDataRole.UserRole + 1   # 묶음 머리 줄의 출처 키(예: folder_user)
 ADOPTABLE_PREFIX = ('run_', 'folder_')
 
 
@@ -1966,6 +1967,7 @@ class MainWindow(QMainWindow):
         self.tree.customContextMenuRequested.connect(self.on_context_menu)
         self.tree.itemSelectionChanged.connect(self.update_buttons)
         self.tree.itemDoubleClicked.connect(self.on_double_click)
+        self.tree.setExpandsOnDoubleClick(False)  # 묶음 이름 더블클릭은 접기 대신 (시작프로그램 폴더면) 폴더 열기
         hdr = self.tree.header()
         hdr.setStretchLastSection(True)
         hdr.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
@@ -2336,8 +2338,12 @@ class MainWindow(QMainWindow):
                 label += f' — {EASY_GROUP_NOTE[src]}'
             head = QTreeWidgetItem([f'{label}  ({len(es)})'])
             head.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            head.setData(0, ROLE_GROUP, src)
             if src in GROUP_HELP:
-                head.setToolTip(0, GROUP_HELP[src])
+                tip = GROUP_HELP[src]
+                if src.startswith('folder_'):
+                    tip += '\n\n더블클릭하면 이 폴더를 엽니다.'
+                head.setToolTip(0, tip)
             f = head.font(0)
             f.setBold(True)
             for c in range(6):
@@ -2692,7 +2698,17 @@ class MainWindow(QMainWindow):
 
     def on_double_click(self, item, _col):
         e = item.data(0, ROLE_ENTRY)
-        if e and self.btn_settings.isEnabled():
+        if e is None:
+            # 묶음 이름 줄: 시작프로그램 폴더면 그 폴더를 연다
+            src = item.data(0, ROLE_GROUP) or ''
+            if src.startswith('folder_'):
+                try:
+                    folder = core._startup_folders()[src]
+                    os.startfile(str(folder))
+                except Exception as ex:  # noqa: BLE001
+                    show_warning(self, f'폴더를 열지 못했습니다.\n\n{ex}')
+            return
+        if self.btn_settings.isEnabled():
             self.on_settings()
 
     def on_context_menu(self, pos):
