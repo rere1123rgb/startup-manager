@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -62,6 +63,248 @@ class DownloadWorker(QThread):
             self.done.emit(None, 'cancel')
         except Exception as e:  # noqa: BLE001
             self.done.emit(None, str(e) or e.__class__.__name__)
+
+
+_GEAR_ICON = None
+
+
+def gear_icon() -> QIcon:
+    """작고 반투명한 톱니바퀴(설정 표시). 64px 로 그려 두고 Qt 가 줄여 쓴다."""
+    global _GEAR_ICON
+    if _GEAR_ICON is not None:
+        return _GEAR_ICON
+    from PyQt6.QtGui import QPainterPath, QTransform
+    from PyQt6.QtCore import QPointF, QRectF
+    icon = QIcon()
+    for size in (16, 20, 24, 32, 48, 64):
+        pm = QPixmap(size, size)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        k = size / 64
+        c = QPointF(32 * k, 32 * k)
+        body = QPainterPath()
+        body.addEllipse(c, 21 * k, 21 * k)
+        tooth = QPainterPath()
+        tooth.addRoundedRect(QRectF(-7.5 * k, -30 * k, 15 * k, 14 * k), 3.5 * k, 3.5 * k)
+        for i in range(6):  # 작게 줄여도 톱니로 보이게 이빨은 6개, 굵게
+            t = QTransform()
+            t.translate(c.x(), c.y())
+            t.rotate(60 * i)
+            body = body.united(t.map(tooth))
+        hole = QPainterPath()
+        hole.addEllipse(c, 9 * k, 9 * k)
+        body = body.subtracted(hole)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(96, 112, 136, 95))  # 회청색, 연한 반투명
+        p.drawPath(body)
+        p.end()
+        icon.addPixmap(pm)
+    _GEAR_ICON = icon
+    return icon
+
+
+_EASY_ICON = None
+
+
+def easy_icon() -> QIcon:
+    """쉬운 사용 모드 표시: 파란 동그라미 웃는 얼굴."""
+    global _EASY_ICON
+    if _EASY_ICON is not None:
+        return _EASY_ICON
+    from PyQt6.QtCore import QRectF
+    from PyQt6.QtGui import QPen
+    icon = QIcon()
+    for size in (16, 20, 24, 32, 48, 64):
+        pm = QPixmap(size, size)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        k = size / 64
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor('#2f6fd6'))
+        p.drawEllipse(QRectF(2 * k, 2 * k, 60 * k, 60 * k))
+        p.setBrush(QColor('#ffffff'))
+        p.drawEllipse(QRectF(19 * k, 20 * k, 8 * k, 10 * k))
+        p.drawEllipse(QRectF(37 * k, 20 * k, 8 * k, 10 * k))
+        pen = QPen(QColor('#ffffff'))
+        pen.setWidthF(max(1.2, 5 * k))
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawArc(QRectF(17 * k, 22 * k, 30 * k, 26 * k), 200 * 16, 140 * 16)
+        p.end()
+        icon.addPixmap(pm)
+    _EASY_ICON = icon
+    return icon
+
+
+# 묶음 이름: 쉬운 사용 모드에서는 무엇인지 괄호로 덧붙인다. 마우스를 올리면 자세한 설명(두 모드 모두)
+EASY_GROUP_NOTE = {
+    'managed': '순서·기다릴 시간·최소화를 정해서 켬',
+    'task': 'Windows 가 정해진 때 켜는 작업',
+    'run_hkcu': 'Windows 설정의 "시작 앱" 목록, 내 계정',
+    'run_hklm': 'Windows 설정의 "시작 앱" 목록, 모든 계정',
+    'run_hklm32': 'Windows 설정의 "시작 앱" 목록, 모든 계정',
+    'folder_user': '이 폴더에 넣어 둔 바로가기, 내 계정',
+    'folder_common': '이 폴더에 넣어 둔 바로가기, 모든 계정',
+}
+GROUP_HELP = {
+    'managed': '시작 관리자가 로그인 때 직접 켜는 항목입니다.\n'
+               '정한 순서대로, 기다릴 시간·최소화·꺼지면 다시 켜기 설정을 지켜서 켭니다.\n'
+               '끌어다 놓아 순서를 바꿀 수 있습니다.',
+    'task': 'Windows "작업 스케줄러"에 등록된 작업입니다.\n'
+            '로그온 때, 매일, 부팅 때처럼 정해진 때에 Windows 가 켭니다.\n'
+            '프로그램을 설치할 때 함께 등록되는 경우가 많습니다(업데이트 확인 등).',
+    'run_hkcu': 'Windows 레지스트리의 "Run" 목록(내 계정)입니다.\n'
+                'Windows 설정 → 앱 → 시작 프로그램, 작업 관리자의 "시작 앱" 탭에 보이는 것들이 대부분 여기에 있습니다.\n'
+                '로그인할 때 Windows 가 켭니다.',
+    'run_hklm': 'Windows 레지스트리의 "Run" 목록(이 PC 의 모든 계정)입니다.\n'
+                'Windows 설정의 "시작 앱"에 보이는 것들이며, 바꾸려면 관리자 권한이 필요할 수 있습니다.',
+    'run_hklm32': 'Windows 레지스트리의 "Run" 목록(모든 계정, 32비트 프로그램용)입니다.\n'
+                  'Windows 설정의 "시작 앱"에 보이는 것들이며, 바꾸려면 관리자 권한이 필요할 수 있습니다.',
+    'folder_user': '"시작프로그램" 폴더(내 계정)에 넣어 둔 바로가기입니다.\n'
+                   '이 폴더에 바로가기를 넣으면 로그인할 때 Windows 가 켭니다.',
+    'folder_common': '"시작프로그램" 폴더(모든 계정)에 넣어 둔 바로가기입니다.\n'
+                     '이 폴더에 바로가기를 넣으면 누가 로그인하든 Windows 가 켭니다.',
+}
+
+EASY_GUIDE = ('아래 표는 이 컴퓨터에 로그인할 때 저절로 켜지는 프로그램 전부입니다 '
+              '(Windows 가 켜는 것과 시작 관리자가 켜는 것).\n'
+              '· 로그인할 때 새 프로그램이 켜지게 하려면 → 표 아래 [+ 새 관리 항목…]\n'
+              '· 로그인할 때 켜질 필요 없는 프로그램이 있으면 → 그 줄을 누르고 [자동 실행 끄기]\n'
+              '· 켜질 때 창이 떠서 거슬리거나, 한꺼번에 켜져서 느리면 → 그 줄을 누르고 [설정 바꾸기]에서 '
+              '최소화로 켜기·켜기 전에 기다릴 시간을 정하세요')
+
+_LOG_LINE = re.compile(r'^\[(\d{4}-\d\d-\d\d \d\d:\d\d):\d\d\] (.*)$')
+
+
+def _easy_log_msg(msg: str) -> str | None:
+    """실행 기록 한 줄을 일반 사용자용 말로. None 이면 쉬운 사용 모드에서 숨긴다."""
+    if msg.startswith('── 로그온 실행 시작'):
+        return '── 로그인: 프로그램을 켜기 시작합니다 ──'
+    if msg.startswith('── 로그온 실행 끝') or msg == '── 끝 ──':
+        return '── 다 켰습니다 (꺼지면 다시 켜기로 정한 항목은 계속 지켜봅니다) ──'
+    if msg.startswith(('── 감시만 다시 시작', '감시가 이미 돌고', '실행기가 이미 돌고')):
+        return None
+    if msg.startswith('Steam 이 안 켜져 있어'):
+        return 'Steam 을 먼저 켰습니다'
+    if msg.startswith('Steam 준비 완료'):
+        return 'Steam 로그인이 끝나 게임을 켭니다'
+    if msg.startswith('Steam 로그인을'):
+        return 'Steam 로그인이 오래 걸려 기다리지 않고 게임을 켭니다'
+    if msg.startswith('목록에서 삭제:'):
+        m = re.search(r'"([^"]+)"', msg)
+        return f'"{m.group(1)}" 을(를) 목록에서 지웠습니다' if m else '목록에서 지웠습니다'
+    if msg.startswith(('프로그램 오류', '실행기 오류', '감시: 설정을 못 읽음')):
+        return '⚠ 시작 관리자에 문제가 생겼습니다 (쉬운 사용 모드를 끄면 자세한 내용이 보입니다)'
+    name, sep, rest = msg.partition(': ')
+    if not sep:
+        return msg
+    if name in core.OLD_SELF_ITEM_NAMES:
+        name = core.SELF_ITEM_NAME
+    if rest.startswith('실행 요청') or ('가 안 보임 (다음 확인 때도' in rest) or rest.startswith('다시 켰는데'):
+        return None
+    if rest in ('켬', '켜짐') or (rest.startswith('작업 "') and rest.endswith('실행')):
+        return f'{name} — 켰습니다'
+    if rest.startswith('최소화함'):
+        return f'{name} — 최소화했습니다'
+    if '최소화 못 함' in rest or '그만둠' in rest and '최소화' in rest:
+        return f'{name} — 최소화하지 못했습니다'
+    if rest.startswith('이미 실행 중'):
+        return f'{name} — 이미 켜져 있어서 그대로 둠'
+    if rest.startswith('실행 파일이 없음'):
+        return f'⚠ {name} — 실행 파일을 찾지 못해 켜지 못했습니다'
+    if '감시를 멈춤' in rest:
+        return (f'⚠ {name} — 다시 켜도 찾지 못해 지켜보기를 멈췄습니다. '
+                '[설정 바꾸기] → [실행 중인 프로그램에서 고르기…]로 다시 정해 주세요')
+    if '실패' in rest or '안 켜짐' in rest or rest.startswith(('예외', '확인 중 예외', '감시 중 예외')):
+        return f'⚠ {name} — 켜지 못했습니다 (쉬운 사용 모드를 끄면 자세한 내용이 보입니다)'
+    if '감시를 다시 시작' in rest:
+        return f'{name} — 다시 지켜보기 시작합니다'
+    if '끄고 다시 켬' in rest:
+        return f'{name} — 드라이브가 사라져 껐다가 다시 켰습니다'
+    if rest.endswith('→ 다시 켬'):
+        return f'{name} — 꺼져 있어서 다시 켰습니다'
+    if '번 넘게 다시 켜서' in rest:
+        return f'{name} — 자꾸 꺼져서 30분 동안 다시 켜지 않고 쉽니다'
+    if rest.startswith('끄지 못함'):
+        return f'⚠ {name} — 끄지 못했습니다 (권한이 부족할 수 있음)'
+    return msg
+
+
+def easy_log(text: str) -> str:
+    out = []
+    for line in text.splitlines():
+        m = _LOG_LINE.match(line)
+        if not m:
+            continue  # 여러 줄 오류의 나머지 줄 등은 숨긴다
+        msg = _easy_log_msg(m.group(2))
+        if msg is not None:
+            out.append(f'{core.when_text(m.group(1))}   {msg}')
+    return '\n'.join(out)
+
+
+class EntryTree(QTreeWidget):
+    """메인 목록. '시작 관리자가 켜는 항목'은 끌어다 놓아 순서를 바꿀 수 있다(다른 묶음은 끌 수 없음).
+    표 자체는 옮기지 않고 moved(항목 id, 새 위치) 만 알린다 — 설정을 고친 뒤 목록을 다시 그린다."""
+    moved = pyqtSignal(str, int)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setDragEnabled(True)
+        self.setAcceptDrops(True)
+        self.setDropIndicatorShown(True)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.setDefaultDropAction(Qt.DropAction.MoveAction)
+
+    @staticmethod
+    def _managed(it) -> bool:
+        e = it.data(0, ROLE_ENTRY) if it else None
+        return bool(e and e.source == 'managed')
+
+    def _managed_head(self):
+        for i in range(self.topLevelItemCount()):
+            h = self.topLevelItem(i)
+            if h.childCount() and self._managed(h.child(0)):
+                return h
+        return None
+
+    def startDrag(self, actions):
+        if self._managed(self.currentItem()):
+            super().startDrag(actions)
+
+    def _target_index(self, pos) -> int | None:
+        head = self._managed_head()
+        it = self.itemAt(pos)
+        if head is None or it is None:
+            return None
+        if it is head:
+            return 0
+        if not self._managed(it):
+            return None
+        idx = head.indexOfChild(it)
+        rect = self.visualItemRect(it)
+        return idx + (1 if pos.y() > rect.center().y() else 0)
+
+    def dragMoveEvent(self, ev):
+        if self._managed(self.currentItem()) and self._target_index(ev.position().toPoint()) is not None:
+            super().dragMoveEvent(ev)
+            ev.acceptProposedAction()
+        else:
+            ev.ignore()
+
+    def dropEvent(self, ev):
+        cur = self.currentItem()
+        target = self._target_index(ev.position().toPoint())
+        ev.ignore()  # 표는 직접 옮기지 않는다
+        if not self._managed(cur) or target is None:
+            return
+        head = self._managed_head()
+        src = head.indexOfChild(cur)
+        new = target - 1 if target > src else target
+        if new != src:
+            self.moved.emit(cur.data(0, ROLE_ENTRY).managed_id, new - src)
 
 
 # ───────────────────────── 화면 크기에 맞추기 ─────────────────────────
@@ -240,6 +483,206 @@ def show_warning(parent, text: str) -> None:
     make_box(parent, QMessageBox.Icon.Warning, text).exec()
 
 
+# ───────────────────────── 실행 중인 프로그램에서 고르기 ─────────────────────────
+
+class FindProcessDialog(QDialog):
+    """실행 중인 프로그램에서 고르기. 지금 떠 있는 프로그램 목록을 먼저 보여 주고, [실행 파일 실행해보기]를 누르면
+    이 항목을 켜서 새로 뜬 것을 맨 위에 '방금 켜짐'으로 붙인다. 고르면 (프로그램 이름, 창 제목)을 돌려준다."""
+
+    def __init__(self, parent, item: core.Item, can_launch: bool):
+        super().__init__(parent)
+        self.item = item
+        self.result_pair: tuple[str, str] | None = None
+        self.picked: dict | None = None
+        self.result_cmd = ''
+        self.setWindowTitle('실행 중인 프로그램에서 고르기')
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        self.tree = QTreeWidget()
+        self.tree.setColumnCount(3)
+        self.tree.setHeaderLabels(['프로그램', '창 제목', '위치'])
+        self.tree.setRootIsDecorated(False)
+        self.tree.setAlternatingRowColors(True)
+        self.tree.itemDoubleClicked.connect(lambda *_: self._choose())
+        self.tree.itemSelectionChanged.connect(self._sync)
+        self._run_label = {'steam': '게임 실행해보기', 'task': '작업 실행해보기'}.get(item.type, '실행 파일 실행해보기')
+        self.btn_run = QPushButton(self._run_label)
+        self.btn_run.setEnabled(can_launch)
+        self.btn_run.setToolTip('이 항목을 한 번 켜서, 새로 뜬 프로그램을 목록 맨 위에 보여 줍니다 (실제로 켜집니다)'
+                                if can_launch else '실행 파일(또는 Steam AppId·작업 이름)을 먼저 정하면 쓸 수 있습니다')
+        self.btn_ok = QPushButton('이걸로 하기')
+        self.btn_cancel = QPushButton('취소')
+        self.btn_reload = QPushButton('새로 고침')
+        self.btn_reload.setToolTip('지금 떠 있는 프로그램 목록을 다시 읽습니다')
+        self.btn_reload.clicked.connect(lambda: (self._load_base(), self._refresh()))
+        self.btn_run.clicked.connect(self._start_launch)
+        self.btn_ok.clicked.connect(self._choose)
+        self.btn_cancel.clicked.connect(self.reject)
+        btns = QWidget()
+        bf = FlowLayout(btns, align_right=True)
+        bf.addWidgets(self.btn_reload, self.btn_run, self.btn_ok, self.btn_cancel)
+        lay = QVBoxLayout(self)
+        lay.addWidget(self.info)
+        lay.addWidget(self.tree, 1)
+        lay.addWidget(btns)
+        fit_to_screen(self, 0.5, 0.5, 640, 420)
+        self._before: set[int] = set()
+        self._new: dict[int, dict] = {}
+        self._base: list[dict] = []
+        self._timer = QTimer(self)
+        self._timer.setInterval(700)
+        self._timer.timeout.connect(self._poll)
+        self._t0 = 0.0
+        self._launched = False
+        self._worker = None
+        self._load_base()
+        self.info.setText('지금 떠 있는 프로그램입니다. 이 항목으로 켜지는 프로그램을 고르세요.'
+                          + (f'\n아직 안 켜져 있으면 [{self._run_label}]를 누르세요. 새로 뜬 것이 맨 위에 붙습니다.' if can_launch else ''))
+        self._refresh()
+
+    def _load_base(self):
+        home = core.item_home_dir(self.item).lower().rstrip('\\')
+        if home.startswith(os.environ.get('WINDIR', r'C:\Windows').lower()):
+            home = ''  # Windows 폴더 안이면 '같은 폴더' 기준이 의미 없다(시스템 프로그램이 잔뜩 걸림)
+        titles = core.window_titles()
+        me = os.getpid()
+        rows = []
+        for p in core.process_list():
+            pid = p['pid']
+            if pid == me:
+                continue
+            path = core.process_path(pid)
+            in_home = bool(home) and path.lower().startswith(home)
+            if p['name'].lower() in core.NOISE_EXES:
+                continue
+            if pid in titles or in_home:
+                rows.append({'pid': pid, 'name': p['name'], 'path': path, 'title': (titles.get(pid) or [''])[0],
+                             'home': in_home, 'alive': True})
+        rows.sort(key=lambda r: (not r['home'], not r['title'], r['title'].lower(), r['name'].lower()))
+        self._base = rows
+
+    def _refresh(self):
+        new = sorted(self._new.values(),
+                     key=lambda r: (not r.get('likely'), not r['alive'], not r.get('title'), r['name'].lower()))
+        new_pids = {r['pid'] for r in new}
+        rows = new + [r for r in self._base if r['pid'] not in new_pids]
+        sel = self._selected_pid()
+        self.tree.clear()
+        grey = QBrush(QColor('#9a9a9a'))
+        hi = QBrush(QColor('#fff6d6'))
+        for r in rows:
+            name = r['name'] + ('   (실제 프로그램인 것 같음)' if r.get('likely') else
+                                '   (방금 켜짐)' if r.get('new') and r['alive'] else
+                                '   (켜졌다 꺼짐)' if r.get('new') else '')
+            it = QTreeWidgetItem([name, r.get('title', ''), r.get('path', '')])
+            it.setData(0, ROLE_ENTRY, r)
+            it.setToolTip(2, r.get('path', ''))
+            if r.get('new') and r['alive']:
+                f = it.font(0)
+                f.setBold(True)
+                for c in range(3):
+                    it.setBackground(c, hi)
+                it.setFont(0, f)
+            if not r.get('alive', True):
+                for c in range(3):
+                    it.setForeground(c, grey)
+            self.tree.addTopLevelItem(it)
+            if sel == r['pid']:
+                self.tree.setCurrentItem(it)
+        w = max(200, self.tree.viewport().width())
+        self.tree.setColumnWidth(0, int(w * 0.30))
+        self.tree.setColumnWidth(1, int(w * 0.38))
+        self._sync()
+
+    def _selected_pid(self):
+        it = self.tree.currentItem()
+        r = it.data(0, ROLE_ENTRY) if it else None
+        return r['pid'] if r else None
+
+    def _sync(self):
+        it = self.tree.currentItem()
+        r = it.data(0, ROLE_ENTRY) if it else None
+        self.btn_ok.setEnabled(bool(r and r.get('alive', True)))
+
+    def _start_launch(self):
+        import time
+        self.btn_run.setEnabled(False)
+        self._before = {p['pid'] for p in core.process_list()}
+        self._t0 = time.time()
+        tmp = core.Item(name=self.item.name, type=self.item.type, path=self.item.path, args=self.item.args,
+                        workdir=self.item.workdir, appid=self.item.appid, task=self.item.task, process='-')
+        self.info.setText(f'"{self.item.name}"을(를) 켜는 중입니다… 새로 뜬 프로그램이 맨 위에 "방금 켜짐"으로 붙습니다.')
+        self._worker = Worker(lambda: core.launch_item(tmp), self)
+        self._worker.finished_with.connect(lambda r, e: setattr(self, '_launched', True))
+        self._worker.start()
+        self._timer.start()
+
+    def _poll(self):
+        import time
+        procs = core.process_list()
+        alive = {p['pid'] for p in procs}
+        me = os.getpid()
+        titles = core.window_titles()
+        for p in procs:
+            pid = p['pid']
+            if pid in self._before or pid == me or pid in self._new:
+                continue
+            if p['name'].lower() in core.NOISE_EXES and pid not in titles:
+                continue
+            self._new[pid] = {'pid': pid, 'name': p['name'], 'path': core.process_path(pid), 'new': True}
+        for pid, r in self._new.items():
+            r['alive'] = pid in alive
+            if r['alive'] and titles.get(pid):
+                r['title'] = titles[pid][0]
+        # 켠 파일은 곧 꺼지고 다른 것(특히 powershell·python 같은 실행기)만 남아 있으면 그게 실제 프로그램일 가능성이 높다
+        launched = Path(self.item.path).name.lower() if self.item.type == 'exe' and self.item.path else ''
+        live_new = [r for r in self._new.values() if r['alive']]
+        launched_alive = any(r['name'].lower() == launched for r in live_new)
+        for r in self._new.values():
+            r['likely'] = False
+        if launched and not launched_alive and live_new:
+            generic = [r for r in live_new if r['name'].lower() in core.GENERIC_EXES]
+            pick = generic or (live_new if len(live_new) == 1 else [])
+            for r in pick:
+                r['likely'] = True
+        self._refresh()
+        elapsed = time.time() - self._t0
+        live = [r for r in self._new.values() if r['alive']]
+        if self._launched and elapsed > 8 and not live:
+            self._timer.stop()
+            self.info.setText('새로 뜬 프로그램이 없습니다. 이미 켜져 있는 것 같습니다. 아래 목록에서 고르세요.'
+                              ' (이 프로그램 폴더에 있는 것을 맨 위에 두었습니다)')
+        elif any(r.get('likely') for r in live) and elapsed > 3:
+            self.info.setText('실행 파일은 곧 꺼지고 다른 프로그램이 대신 떠 있습니다. 맨 위 "실제 프로그램인 것 같음"을 고르세요.\n'
+                              '(고르면 확인할 프로그램과 구분 글자가 저절로 채워집니다)')
+        elif live and elapsed > 3:
+            self.info.setText('맨 위 "방금 켜짐"이 새로 뜬 프로그램입니다. 켜고 싶던 것을 고르세요(창 제목이 보이는 게 보통 맞습니다).')
+        if elapsed > 60:
+            self._timer.stop()
+
+    def _choose(self):
+        it = self.tree.currentItem()
+        r = it.data(0, ROLE_ENTRY) if it else None
+        if not r or not r.get('alive', True):
+            return
+        same = sum(1 for p in core.process_list() if p['name'].lower() == r['name'].lower())
+        # 같은 이름이 여럿이거나 여럿이 같이 쓰는 이름(python 등)이면 창 제목으로 구분(창 제목이 있을 때)
+        generic = r['name'].lower() in core.GENERIC_EXES
+        need = same > 1 or generic
+        cmd = core.suggest_match(r['pid'], r['name'], same) if generic else ''
+        title = r.get('title', '') if need and not cmd else ''
+        if need and not cmd and not title:
+            cmd = core.suggest_match(r['pid'], r['name'], same)
+        self.result_pair = (r['name'], title)
+        self.result_cmd = cmd
+        self.picked = r
+        self.accept()
+
+    def done(self, code):
+        self._timer.stop()
+        super().done(code)
+
+
 # ───────────────────────── 항목 편집 대화상자 ─────────────────────────
 
 class ItemDialog(QDialog):
@@ -254,6 +697,9 @@ class ItemDialog(QDialog):
         self.name_edit = QLineEdit()
         self.type_combo = QComboBox()
         for key, label in self.TYPES:
+            # 작업 스케줄러 작업은 새로 만들 수 없다(Windows 작업 스케줄러에서 직접 등록). 예전에 만든 작업 항목은 그대로 고칠 수 있게 둔다
+            if key == 'task' and not (item and item.type == 'task'):
+                continue
             self.type_combo.addItem(label, key)
 
         # 종류별 입력 칸
@@ -270,15 +716,11 @@ class ItemDialog(QDialog):
         row.addWidget(browse)
         ef.addRow('실행 파일', row)
         self.args_edit = QLineEdit()
-        ef.addRow('인수', self.args_edit)
+        self.args_edit.setPlaceholderText('보통 비워 둠')
         self.workdir_edit = QLineEdit()
         self.workdir_edit.setPlaceholderText('비우면 실행 파일이 있는 폴더')
         wb = QPushButton('찾아보기…')
         wb.clicked.connect(self._browse_dir)
-        row2 = QHBoxLayout()
-        row2.addWidget(self.workdir_edit, 1)
-        row2.addWidget(wb)
-        ef.addRow('작업 폴더', row2)
         self.stack.addWidget(exe_page)
         # steam
         steam_page = QWidget()
@@ -299,7 +741,10 @@ class ItemDialog(QDialog):
         self.stack.addWidget(task_page)
 
         self.process_edit = QLineEdit()
-        self.process_edit.setPlaceholderText('중복 실행 확인용, 예: MyApp.exe — 비우면 실행 파일 이름')
+        self.process_edit.setToolTip('켜진 뒤 작업 관리자 "세부 정보" 탭에 보이는 이름.\n'
+                                     '이미 켜져 있는지 확인, 꺼졌는지 감시, 최소화할 창 찾기에 씁니다.\n'
+                                     '실행 파일과 확인할 프로그램이 다를 때 적습니다 (예: Update.exe 로 켜면 Discord.exe).\n'
+                                     '- 를 적으면 확인하지 않습니다.')
         self.delay_spin = QSpinBox()
         self.delay_spin.setRange(0, 600)
         self.delay_spin.setSuffix(' 초')
@@ -312,9 +757,28 @@ class ItemDialog(QDialog):
         self.window_combo.addItem('최소화', 'minimized')
         self.enabled_check = QCheckBox('사용 (로그온 때 켬)')
         self.enabled_check.setChecked(True)
-        self.match_edit = QLineEdit()
-        self.match_edit.setPlaceholderText('명령줄에 이 글자가 있는 것만 같은 프로그램으로 봄, 예: my_script.py '
-                                           '(python 항목은 비우면 스크립트 이름)')
+        self.cmd_edit = QLineEdit()  # 구분 글자 (Item.match, 명령줄) — 고급 설정
+        self.cmd_edit.setPlaceholderText('예: my_script.py   (여러 개는 쉼표로: server.js, --port 3000)')
+        # 줄바꿈은 직접 넣는다(자동 줄바꿈 라벨은 폼에서 높이를 크게 잡아 아래로 빈칸이 생김)
+        self.cmd_help = ('대부분 비워 두면 됩니다.\n\n'
+                         '이럴 때 쓰세요:\n'
+                         '  · 같은 이름의 프로그램이 여러 개 돌 때, 그중 이 항목만 골라내려고\n'
+                         '      예) pythonw.exe 로 스크립트를 여러 개 켜 두는 경우\n\n'
+                         '실행 명령줄(경로·인수)에 이 글자가 든 것만 이 항목으로 봅니다.\n'
+                         '  · pythonw.exe C:\\Tools\\backup.py  →  backup.py\n'
+                         '  · node.exe server.js --port 3000  →  server.js\n'
+                         '  · chrome.exe --profile-directory="Profile 2"  →  Profile 2\n'
+                         '일부만 적어도 되고 대소문자는 가리지 않습니다. python 항목은 비우면 스크립트 이름을 씁니다.\n\n'
+                         '쉼표로 여러 개 적으면 아래에 체크가 나타납니다.\n'
+                         '켜 두면 적은 글자가 모두 들어 있어야 하고, 끄면 하나라도 들어 있으면 같은 프로그램으로 봅니다.')
+        self.cmd_edit.setToolTip('같은 이름(예: pythonw.exe)으로 여러 개가 돌 때 이 항목을 골라내는 글자.\n'
+                                 '실행 명령줄(파일 경로·인수)에 들어 있는 글자입니다. 일부만 적어도 되고 대소문자는 가리지 않습니다.')
+        self.match_edit = QLineEdit()  # 창 제목 칸 (Item.title)
+
+        self.match_edit.setToolTip('이 글자가 제목에 든 창이 떠 있으면, 이 항목이 켜져 있는 것으로 봅니다.\n'
+                                   '그러면 중복으로 켜지 않고, "꺼지면 다시 켜기"도 켜지 않습니다.\n'
+                                   '일부만 적어도 되고 대소문자는 가리지 않습니다. 비우면 창 제목은 보지 않습니다.\n'
+                                   '예: 카카오톡 / - Discord / 제목 없음 - 메모장')
         self.restart_check = QCheckBox('꺼지면 다시 켜기')
         self.every_spin = QSpinBox()
         self.every_spin.setRange(60, 3600)
@@ -325,19 +789,24 @@ class ItemDialog(QDialog):
         every_row.addWidget(self.every_spin)
         every_row.addWidget(QLabel('마다 확인'))
         every_row.addStretch(1)
-        every_hint = QLabel('일부러 잠깐 끄는 프로그램이면 길게 두세요. 10분에 5번 넘게 죽으면 30분 쉽니다.')
-        every_hint.setWordWrap(True)
+        every_hint = QLabel('일부러 잠깐 끄는 프로그램이면 길게 두세요.\n'
+                            '10분 안에 5번 넘게 꺼지면 30분 동안 쉬었다가 다시 확인합니다.')
         every_hint.setStyleSheet('color:#777;')
-        every_hint.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.restart_check.toggled.connect(self.every_spin.setEnabled)
         self.every_spin.setEnabled(False)
         self.check_path_edit = QLineEdit()
-        self.check_path_edit.setPlaceholderText(r'예: Z:\  — 실행 중인데 이 경로가 안 보이면 끄고 다시 켬 (다시 켜기 켰을 때)')
+        self.check_path_edit.setPlaceholderText('예: Z:\\')
+        # 확인할 경로도 '꺼지면 다시 켜기'를 켰을 때만 쓰이므로 확인 주기처럼 함께 막는다
+        self.restart_check.toggled.connect(self.check_path_edit.setEnabled)
+        self.check_path_edit.setEnabled(False)
 
         form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         form.addRow('이름', self.name_edit)
-        form.addRow('종류', self.type_combo)
+        self._type_row = QHBoxLayout()
+        self._type_row.addWidget(self.type_combo)
+        self._type_row.addStretch(1)
+        form.addRow('종류', self._type_row)
 
         note = QLabel('이미 실행 중인 프로그램은 자동으로 건너뜁니다 (중복 실행 방지).')
         note.setStyleSheet('color:#888; font-size:9pt;')
@@ -351,25 +820,170 @@ class ItemDialog(QDialog):
 
         form2 = QFormLayout()
         form2.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
-        form2.addRow('프로세스 이름', self.process_edit)
-        form2.addRow('명령줄 확인', self.match_edit)
+
+        self.btn_find = QPushButton('실행 중인 프로그램에서 고르기…')
+        self.btn_find.setToolTip('지금 떠 있는 프로그램 중에서 고릅니다. 아직 안 켜져 있으면 그 창에서 실행해 볼 수 있습니다')
+        self.btn_find.clicked.connect(self._find)
+        self._type_row.addWidget(self.btn_find)  # 종류 옆에 둔다
+        self.find_status = QLabel()
+        form.addRow('', self.find_status)        # 고른 결과(✓ 지금 실행 중)는 그 버튼 바로 아래에
+        form.setRowVisible(self.find_status, False)
+        self._form1 = form
+        # 창 제목: 보통은 안 채워도 되므로 기본은 꺼 둔다(체크하면 입력 가능)
+        self.title_check = QCheckBox('창 제목')
+        self.title_check.setToolTip('켜면, 이 글자가 제목에 든 창이 떠 있을 때 켜져 있는 것으로 봅니다.\n'
+                                    '보통은 켜지 않아도 됩니다.')
+        self.title_check.toggled.connect(self.match_edit.setEnabled)
+        self.title_check.toggled.connect(lambda *_: self._set_adv_label())
+        self.match_edit.setEnabled(False)
+        title_row = QHBoxLayout()
+        title_row.addWidget(self.match_edit, 1)
+        title_row.addWidget(self._help_btn('창 제목', (
+            '대부분 쓰지 않아도 됩니다. (기본은 꺼져 있음)\n\n'
+            '이럴 때 쓰세요:\n'
+            '  · 확인할 프로그램 이름만으로는 이 항목인지 구분이 안 될 때\n'
+            '      예) 같은 프로그램으로 창을 여러 개 띄우는데 그중 하나만 관리하고 싶을 때\n\n'
+            '이 글자가 제목에 든 창이 떠 있으면, 이 항목이 켜져 있는 것으로 봅니다.\n'
+            '그러면 중복으로 켜지 않고, "꺼지면 다시 켜기"도 켜지 않습니다.\n'
+            '  · 카카오톡 이라고 적으면\n'
+            '      제목에 "카카오톡"이라는 단어가 들어간 창이 떠 있을 때 켜져 있는 것으로 봅니다.\n'
+            '  · - Discord 라고 적으면\n'
+            '      제목이 "일반 - 내 서버 - Discord" 처럼 "- Discord"가 들어간 창을 찾습니다.\n'
+            '일부만 적어도 되고 대소문자는 가리지 않습니다.')))
+        self._form2 = form2
         form2.addRow('', self.restart_check)
+
+        # 고급 설정(기본 접힘). 목적별로 묶는다: [켜는 방법] 인수·작업 폴더 / [켜져 있는지 확인하는 방법] 확인할 프로그램·구분 글자·창 제목.
+        # 확인할 경로는 '꺼지면 다시 켜기' 묶음 안에 두되, 고급 설정을 펼쳤을 때만 보인다
+        adv = QFormLayout()
+        adv.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        self.adv_toggle = QPushButton()
+        self.adv_toggle.setFlat(True)
+        self.adv_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.adv_toggle.setStyleSheet('QPushButton { color:#2f6fd6; border:none; padding:4px 0; text-align:left;'
+                                      ' background:transparent; }'
+                                      'QPushButton:hover { color:#1a4fa8; text-decoration:underline; }')
+        self.adv_toggle.clicked.connect(lambda: self._set_adv_open(not self._adv_open))
+
+        def section(text):
+            lbl = QLabel(text)
+            lbl.setStyleSheet('color:#4b5563; font-weight:600; padding-top:6px;')
+            return lbl
+
+        hdr_run = section('켜는 방법')
+        adv.addRow(hdr_run)
+        args_row = QHBoxLayout()
+        args_row.addWidget(self.args_edit, 1)
+        args_row.addWidget(self._help_btn('인수', (
+            '대부분 비워 두면 됩니다.\n\n'
+            '이럴 때 쓰세요:\n'
+            '  · 프로그램에 "트레이로 켜기"·"조용히 켜기" 같은 옵션이 있을 때 (예: -silent, --minimized)\n'
+            '  · 스크립트를 켤 때 (실행 파일이 pythonw.exe 면 여기에 스크립트 경로)\n'
+            '  · 같은 프로그램을 다른 프로필로 켤 때\n\n'
+            '실행 파일을 켤 때 뒤에 붙여 넘기는 값입니다.\n'
+            '바로가기 속성 "대상" 칸에서 실행 파일 경로 뒤에 붙은 부분과 같습니다.\n'
+            '  · steam.exe -silent  →  -silent\n'
+            '  · pythonw.exe C:\\Tools\\backup.py  →  C:\\Tools\\backup.py\n'
+            '  · chrome.exe --profile-directory="Profile 2"  →  --profile-directory="Profile 2"\n'
+            '어떤 옵션이 있는지는 프로그램마다 다릅니다.')))
+        adv.addRow('인수', args_row)
+        wd_row = QHBoxLayout()
+        wd_row.addWidget(self.workdir_edit, 1)
+        wd_row.addWidget(wb)
+        wd_row.addWidget(self._help_btn('작업 폴더', (
+            '대부분 비워 두면 됩니다. (비우면 실행 파일이 있는 폴더)\n\n'
+            '이럴 때 쓰세요:\n'
+            '  · 직접 더블클릭하면 잘 되는데, 자동 실행으로 켜면\n'
+            '    설정이 초기화된 것처럼 나오거나 "파일을 찾을 수 없음" 오류가 날 때\n'
+            '    → 그 프로그램의 파일들이 들어 있는 폴더를 적으세요.\n\n'
+            '폴더 하나를 적는 칸입니다. 바로가기 속성의 "시작 위치"와 같습니다.\n'
+            '프로그램은 켜질 때 이 폴더에서 자기 설정 파일 등을 찾습니다.\n'
+            '  예) 실행 파일 pythonw.exe, 인수 D:\\Tools\\bot\\main.py  →  작업 폴더 D:\\Tools\\bot\n'
+            '바로가기에서 옮겨 온 항목은 바로가기의 "시작 위치"가 이미 들어 있습니다.')))
+        adv.addRow('작업 폴더', wd_row)
+
+        hdr_check = section('켜져 있는지 확인하는 방법')
+        adv.addRow(hdr_check)
+        proc_row = QHBoxLayout()
+        proc_row.addWidget(self.process_edit, 1)
+        proc_row.addWidget(self._help_btn('확인할 프로그램', (
+            '대부분 비워 두면 됩니다. (비우면 실행 파일 이름으로, Steam 게임은 게임 폴더에서 자동으로 확인)\n\n'
+            '이럴 때 쓰세요:\n'
+            '  · 실행 파일이 다른 프로그램을 띄우고 바로 끝날 때\n'
+            '      Update.exe 로 켜면  →  Discord.exe\n'
+            '  · 스크립트를 powershell.exe·pythonw.exe 로 띄울 때\n'
+            '      → 여기에 powershell.exe, 구분 글자에 스크립트 이름(예: sync_job.ps1)\n'
+            '  · 여러 개 켜져도 되는 프로그램  →  - (확인하지 않고 늘 켬)\n\n'
+            '켜진 뒤 실제로 돌고 있는 프로그램 이름입니다(작업 관리자 "세부 정보" 탭에 보이는 이름).\n'
+            '시작 관리자는 이 이름으로 이미 켜져 있는지 확인하고, 꺼졌는지 감시하고, 최소화할 창을 찾습니다.\n\n'
+            '모르겠으면 위의 [실행 중인 프로그램에서 고르기…] → [실행 파일 실행해보기]로 고르세요.\n'
+            '이 칸과 구분 글자가 저절로 채워집니다.')))
+        adv.addRow('확인할 프로그램', proc_row)
+        cmd_row = QHBoxLayout()
+        cmd_row.addWidget(self.cmd_edit, 1)
+        cmd_row.addWidget(self._help_btn('구분 글자', self.cmd_help))
+        adv.addRow('구분 글자', cmd_row)
+        self.cmd_all_check = QCheckBox('여러 개를 적었으면 모두 들어 있어야 같은 프로그램으로 봄')
+        self.cmd_all_check.setToolTip('끄면, 적은 글자 중 하나라도 든 것을 같은 프로그램으로 봅니다')
+        self.cmd_all_check.setChecked(True)
+        adv.addRow('', self.cmd_all_check)
+        adv.addRow(self.title_check, title_row)
+        self._adv_form = adv
+
+        cp_row = QHBoxLayout()
+        cp_row.addWidget(self.check_path_edit, 1)
+        cp_row.addWidget(self._help_btn('확인할 경로', (
+            '대부분 비워 두면 됩니다.\n\n'
+            '이럴 때 쓰세요:\n'
+            '  · 드라이브를 만들어 주는 프로그램일 때 (예: 클라우드 드라이브, 네트워크 드라이브 연결 프로그램)\n\n'
+            '이런 프로그램은 켜져 있는데도 연결이 끊겨 드라이브(예: Z:\\)만 사라지는 일이 있습니다.\n'
+            '이때는 프로그램을 껐다 켜야 드라이브가 다시 생깁니다.\n'
+            '여기에 Z:\\ 를 적어 두면, 프로그램이 켜져 있어도 Z:\\ 가 안 보일 때\n'
+            '시작 관리자가 그 프로그램을 껐다가 다시 켜서 드라이브를 되살립니다.\n'
+            '  · 잠깐 끊긴 걸로 오해하지 않게, 확인 주기마다 두 번 연속 안 보일 때만 다시 켭니다.\n'
+            '  · "꺼지면 다시 켜기"를 켰을 때만 동작합니다.')))
+        self._adv_rows = {'hdr_run': hdr_run, 'args': args_row, 'workdir': wd_row, 'hdr_check': hdr_check,
+                          'proc': proc_row, 'cmd': cmd_row, 'all': self.cmd_all_check, 'title': title_row}
+        self._cp_row = cp_row
+        self._adv_open = False
         form2.addRow('확인 주기', every_row)
         form2.addRow('', every_hint)
-        form2.addRow('확인할 경로', self.check_path_edit)
+        form2.addRow('확인할 경로', cp_row)  # 고급 설정을 펼쳤을 때만 보임
+        other_sep = QFrame()
+        other_sep.setFrameShape(QFrame.Shape.HLine)
+        other_sep.setStyleSheet('color:#d3d7de;')
+        form2.addRow(other_sep)
         form2.addRow('지연', delay_row)
         form2.addRow('창 상태', self.window_combo)
         form2.addRow('', self.enabled_check)
 
         # 내용은 스크롤 영역 안에: 낮은 화면(예: 1920x1080 150% → 1280x672)에서도 확인 버튼이 화면 밖으로 안 나감
+        # 고급 설정은 오른쪽에 옆으로 펼친다(아래로 늘리면 창이 너무 길어짐)
         body = QWidget()
-        bl = QVBoxLayout(body)
+        hl = QHBoxLayout(body)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(16)
+        left = QWidget()
+        bl = QVBoxLayout(left)
         bl.setContentsMargins(0, 0, 0, 0)
         bl.addLayout(form)
         bl.addWidget(self.stack)
+        bl.addWidget(self.adv_toggle, 0, Qt.AlignmentFlag.AlignLeft)
         bl.addLayout(form2)
         bl.addWidget(note)
         bl.addStretch(1)
+        hl.addWidget(left, 1, Qt.AlignmentFlag.AlignTop)  # 위로 붙인다(오른쪽이 길어도 왼쪽 줄 간격이 벌어지지 않게)
+        self._adv_vline = QFrame()
+        self._adv_vline.setFrameShape(QFrame.Shape.VLine)
+        self._adv_vline.setStyleSheet('color:#d3d7de;')
+        hl.addWidget(self._adv_vline)
+        self._adv_panel = QWidget()
+        al = QVBoxLayout(self._adv_panel)
+        al.setContentsMargins(0, 0, 0, 0)
+        al.addLayout(adv)
+        al.addStretch(1)
+        hl.addWidget(self._adv_panel, 1, Qt.AlignmentFlag.AlignTop)
+        self._size_before_adv = None
         scroll = QScrollArea()
         scroll.setWidget(body)
         scroll.setWidgetResizable(True)
@@ -380,10 +994,19 @@ class ItemDialog(QDialog):
         lay.addWidget(scroll, 1)
         lay.addWidget(buttons)
 
+        for e in (self.cmd_edit, self.args_edit, self.workdir_edit, self.process_edit, self.check_path_edit):
+            e.textChanged.connect(lambda *_: self._set_adv_label())
+        self.cmd_edit.textChanged.connect(lambda *_: self._update_all_row())
+        # 긴 경로는 끝(파일 이름)이 보이게 두고, 전체는 마우스를 올리면 보이게
+        for e in (self.path_edit, self.args_edit, self.workdir_edit):
+            e.textChanged.connect(lambda t, e=e: e.setToolTip(t))
         self.type_combo.currentIndexChanged.connect(self._type_changed)
+        self.path_edit.textChanged.connect(lambda *_: self._update_proc_hint())
         if item:
             self._load(item)
         self._type_changed()
+        self._set_adv_open(False)  # 고급 설정은 처음엔 접혀 있다
+        self._align_labels((form, adv, form2, ef, sf, tf))
         # 너비는 화면 너비의 40% 정도(최소 560), 높이는 내용만큼 — 둘 다 화면 작업 영역의 95% 를 넘지 않게
         geo = current_screen_geometry()
         w = min(max(560, int(geo.width() * 0.40)), int(geo.width() * 0.95))
@@ -392,8 +1015,211 @@ class ItemDialog(QDialog):
         self.setMinimumWidth(min(560, int(geo.width() * 0.95)))
         fit_to_screen(self, 0, 0, 0, 0, want_w=w, want_h=h)
 
+    def _temp_item(self, need_launch: bool = True) -> core.Item | None:
+        """저장 전 지금 적힌 값으로 만든 항목(찾기용). need_launch=False 면 빈 칸이어도 된다(창에서 고르기)."""
+        typ = self.type_combo.currentData()
+        it = core.Item(name=self.name_edit.text().strip() or '이 항목', type=typ,
+                       path=self.path_edit.text().strip().strip('"'), args=self.args_edit.text().strip(),
+                       workdir=self.workdir_edit.text().strip(), appid=self.appid_spin.value(),
+                       task=self.task_edit.text().strip(), process=self.process_edit.text().strip(),
+                       match=self.cmd_edit.text().strip(), title=self._title_value(),
+                       match_any=not self.cmd_all_check.isChecked())
+        if not need_launch:
+            return it
+        if typ == 'exe' and not it.path:
+            show_warning(self, '먼저 실행 파일을 정해 주세요.')
+            return None
+        if typ == 'steam' and it.appid <= 0:
+            show_warning(self, '먼저 Steam AppId 를 적어 주세요.')
+            return None
+        if typ == 'task' and not it.task:
+            show_warning(self, '먼저 작업 이름을 적어 주세요.')
+            return None
+        return it
+
+    def _find(self):
+        it = self._temp_item(need_launch=False)
+        can_launch = bool((it.type == 'exe' and it.path) or (it.type == 'steam' and it.appid > 0)
+                          or (it.type == 'task' and it.task))
+        dlg = FindProcessDialog(self, it, can_launch)
+        if dlg.exec() != QDialog.DialogCode.Accepted or not dlg.result_pair:
+            return
+        name, match = dlg.result_pair
+        r = dlg.picked or {}
+        # 창 제목을 물을지: 실행 파일이 이미 정해진 exe·작업 항목만. Steam 게임은 AppId 로 게임 폴더를 찾아 확인하므로 묻지 않는다
+        typ = self.type_combo.currentData()
+        had_exe = (typ == 'exe' and bool(self.path_edit.text().strip())) or typ == 'task'
+        self.process_edit.setText(name)
+        if dlg.result_cmd:
+            self.cmd_edit.setText(dlg.result_cmd)
+        win_title = r.get('title', '')
+        if had_exe and win_title:
+            # 실행 파일이 이미 있으면, 고른 창의 제목을 창 제목으로 쓸지 묻는다
+            if self._confirm_title(win_title):
+                self.match_edit.setText(win_title)
+                self.title_check.setChecked(True)
+        # Steam 게임이면 고른 게임의 실행 파일 위치로 AppId 를 찾아 넣는다(일반 사용자는 AppId 를 모름)
+        if self.type_combo.currentData() == 'steam' and r.get('path'):
+            appid, gname = core.steam_game_from_path(r['path'])
+            if appid:
+                cur = self.appid_spin.value()
+                if cur <= 0 or cur == appid or self._confirm_appid(cur, appid, gname):
+                    self.appid_spin.setValue(appid)
+                if not self.name_edit.text().strip() and gname:
+                    self.name_edit.setText(gname)
+            else:
+                show_warning(self, '고른 프로그램이 Steam 으로 설치한 게임이 아닌 것 같습니다.\n'
+                                   'Steam 게임을 켜 둔 상태에서 그 게임 창을 골라 주세요.')
+        # 비어 있는 칸은 고른 프로그램으로 채운다(새 항목을 고르기만으로 만들 수 있게). 이때 창 제목은 정하지 않는다
+        if self.type_combo.currentData() == 'exe' and not self.path_edit.text().strip() and r.get('path'):
+            self.path_edit.setText(r['path'])
+            cmd = core.process_cmdline(r['pid']) or ''
+            if cmd and not self.args_edit.text().strip():
+                self.args_edit.setText(core.split_command(cmd)[1])
+            if r.get('path') and Path(r['path']).name.lower() == name.lower() and not match:
+                self.process_edit.clear()  # 켜는 파일과 같으면 비워 둬도 된다
+        if not self.name_edit.text().strip():
+            self.name_edit.setText(core.program_title(r.get('path', '')) or Path(name).stem)
+        it = self._temp_item(need_launch=False)
+        it.process = name
+        n = len(core.find_pids(it))
+        if n:
+            self.find_status.setText(f'✓ 지금 실행 중 ({n}개)')
+            self.find_status.setStyleSheet('color:#1a8a3a;')
+        else:
+            self.find_status.setText('⚠ 지금은 찾아지지 않음')
+            self.find_status.setStyleSheet('color:#c62828;')
+        self._form1.setRowVisible(self.find_status, True)
+        # 고르기로 고급 칸(확인할 프로그램·구분 글자 등)이 채워졌으면 펼쳐서 보여 준다
+        if self._adv_count() and not self._adv_open:
+            self._set_adv_open(True)
+        QTimer.singleShot(0, lambda: self._grow_to_fit(remember=False))  # 결과 줄만큼 창이 짧아 스크롤이 생기지 않게
+
+    def _confirm_appid(self, cur: int, new: int, name: str) -> bool:
+        box = make_box(self, QMessageBox.Icon.Question,
+                       f'Steam AppId 를 바꿀까요?\n\n지금: {cur}\n고른 게임: {new}' + (f' ({name})' if name else ''),
+                       yes_no=True)
+        box.setDefaultButton(QMessageBox.StandardButton.Yes)
+        return box.exec() == QMessageBox.StandardButton.Yes
+
+    def _title_value(self) -> str:
+        """체크를 켰을 때만 창 제목을 쓴다(꺼 두면 적어 둔 글은 저장하지 않음)."""
+        return self.match_edit.text().strip() if self.title_check.isChecked() else ''
+
+    def _confirm_title(self, title: str) -> bool:
+        box = make_box(self, QMessageBox.Icon.Question,
+                       f'창 제목을 이걸로 정할까요?\n\n"{title}"\n\n'
+                       '이 글자가 든 창이 떠 있으면 켜져 있는 것으로 봅니다.', yes_no=True)
+        box.setDefaultButton(QMessageBox.StandardButton.Yes)
+        return box.exec() == QMessageBox.StandardButton.Yes
+
+    def _set_adv_open(self, open_: bool):
+        self._adv_open = open_
+        is_exe = self.type_combo.currentData() == 'exe'
+        f = self._adv_form
+        r = self._adv_rows
+        for k in ('hdr_run', 'args', 'workdir'):  # 인수·작업 폴더는 실행 파일 종류에만 있다
+            f.setRowVisible(r[k], open_ and is_exe)
+        for k in ('hdr_check', 'proc', 'cmd', 'title'):
+            f.setRowVisible(r[k], open_)
+        self._update_all_row()
+        self._form2.setRowVisible(self._cp_row, open_)
+        self._set_adv_label()
+        if not hasattr(self, '_adv_panel'):
+            return
+        self._adv_panel.setVisible(open_)
+        self._adv_vline.setVisible(open_)
+        if open_ and self.isVisible():
+            QTimer.singleShot(0, self._widen_for_adv)
+        elif not open_ and self._size_before_adv is not None:
+            s, self._size_before_adv = self._size_before_adv, None
+            QTimer.singleShot(0, lambda: self.resize(s))  # 펼치기 전 크기로
+
+    def _widen_for_adv(self):
+        """고급 설정을 오른쪽에 펼친 만큼 창을 옆으로 늘린다. 화면을 넘으면 왼쪽으로 옮기고, 그래도 모자라면 화면 폭까지만."""
+        geo = current_screen_geometry()
+        if self._size_before_adv is None:
+            self._size_before_adv = self.size()
+        base = self._size_before_adv
+        panel_w = max(self._adv_panel.sizeHint().width(), int(base.width() * 0.9))
+        w = min(base.width() + panel_w + 16, int(geo.width() * 0.95))
+        self.resize(w, self.height())
+        self._grow_to_fit(remember=False)  # 오른쪽이 더 길면 그만큼만 세로로
+        fr = self.frameGeometry()
+        x = min(fr.x(), geo.right() - fr.width())
+        self.move(max(geo.left(), x), fr.y())
+
+    @staticmethod
+    def _align_labels(forms):
+        """여러 QFormLayout 의 이름 칸 폭을 가장 긴 것에 맞춘다."""
+        labels = []
+        for f in forms:
+            for r in range(f.rowCount()):
+                it = f.itemAt(r, QFormLayout.ItemRole.LabelRole)
+                if it and it.widget():
+                    labels.append(it.widget())
+        if not labels:
+            return
+        w = max(l.sizeHint().width() for l in labels)
+        for l in labels:
+            l.setMinimumWidth(w)
+
+    def _update_all_row(self):
+        """'모두 들어 있어야' 체크는 구분 글자를 쉼표로 여러 개 적었을 때만 보인다."""
+        if hasattr(self, '_adv_form'):
+            self._adv_form.setRowVisible(self.cmd_all_check, self._adv_open and ',' in self.cmd_edit.text())
+
+    def _set_adv_label(self):
+        if not hasattr(self, 'adv_toggle'):
+            return
+        n = self._adv_count()
+        what = '인수, 구분 글자 등' if self.type_combo.currentData() == 'exe' else '확인할 프로그램, 구분 글자 등'  # Steam·작업엔 인수가 없다
+        self.adv_toggle.setText(('▾ ' if self._adv_open else '▸ ') + f'고급 설정 ({what})'
+                                + (f' — {n}개 사용 중' if n and not self._adv_open else ''))
+
+    def _adv_count(self) -> int:
+        is_exe = self.type_combo.currentData() == 'exe'
+        es = ((self.args_edit, self.workdir_edit) if is_exe else ()) + (self.process_edit, self.cmd_edit, self.check_path_edit)
+        return sum(1 for e in es if e.text().strip()) + (1 if self.title_check.isChecked() else 0)
+
+    def _help_btn(self, title: str, text: str) -> QPushButton:
+        """칸 옆 작은 ? 버튼. 누르면 설명 창."""
+        b = QPushButton('?')
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.setToolTip(f'{title} 설명 보기')
+        side = max(20, self.fontMetrics().height() + 4)
+        b.setFixedSize(side, side)
+        b.setStyleSheet(f'QPushButton {{ color:#6b7280; border:1px solid #c5cad3; border-radius:{side // 2}px;'
+                        ' padding:0; background:#f5f6f8; font-weight:600; }'
+                        'QPushButton:hover { color:#2f6fd6; border-color:#2f6fd6; }')
+        b.clicked.connect(lambda: make_box(self, QMessageBox.Icon.Information, f'[{title}]\n\n{text}').exec())
+        return b
+
+    def _grow_to_fit(self, remember: bool = True):
+        geo = current_screen_geometry()
+        body = self._body
+        need = (body.heightForWidth(self.width() - 60) if body.hasHeightForWidth() else body.sizeHint().height()) + 90
+        h = min(max(self.height(), need), int(geo.height() * 0.95))
+        if h > self.height():
+            if remember and not getattr(self, '_h_before_adv', None):
+                self._h_before_adv = self.height()
+            self.resize(self.width(), h)
+
+    def _update_proc_hint(self):
+        typ = self.type_combo.currentData()
+        if typ == 'exe':
+            exe = Path(self.path_edit.text().strip().strip('"')).name
+            self.process_edit.setPlaceholderText(f'비우면 실행 파일과 같음 ({exe})' if exe else '비우면 실행 파일과 같음')
+        elif typ == 'steam':
+            self.process_edit.setPlaceholderText('비우면 게임 폴더에서 도는 프로그램으로 확인 (자동)')
+        else:
+            self.process_edit.setPlaceholderText('작업이 켜는 프로그램 이름 (예: MyTool.exe)')
+
     def _type_changed(self):
-        idx = self.type_combo.currentIndex()
+        self._update_proc_hint()
+        if hasattr(self, '_adv_form'):
+            self._set_adv_open(self._adv_open)
+        idx = {'exe': 0, 'steam': 1, 'task': 2}.get(self.type_combo.currentData(), 0)  # 칸 묶음은 종류 이름으로 고른다
         self.stack.setCurrentIndex(idx)
         # 고른 종류의 칸 높이만 차지하게 (Steam·작업은 칸이 하나라 빈자리가 생기지 않게)
         for i in range(self.stack.count()):
@@ -407,16 +1233,20 @@ class ItemDialog(QDialog):
         self.type_combo.setCurrentIndex(max(0, idx))
         self.path_edit.setText(it.path)
         self.args_edit.setText(it.args)
-        for e in (self.name_edit, self.path_edit, self.args_edit):
-            e.setCursorPosition(0)  # 긴 글은 앞부분부터 보이게
+        self.name_edit.setCursorPosition(0)
         self.workdir_edit.setText(it.workdir)
+        for e in (self.path_edit, self.args_edit, self.workdir_edit):
+            e.end(False)  # 긴 경로는 끝(파일 이름·폴더 이름)이 보이게
         self.appid_spin.setValue(int(it.appid or 0))
         self.task_edit.setText(it.task)
         self.process_edit.setText(it.process)
         self.delay_spin.setValue(int(it.delay or 0))
         self.window_combo.setCurrentIndex(max(0, self.window_combo.findData(it.window)))
         self.enabled_check.setChecked(bool(it.enabled))
-        self.match_edit.setText(it.match)
+        self.match_edit.setText(it.title)
+        self.title_check.setChecked(bool((it.title or '').strip()))
+        self.cmd_edit.setText(it.match)
+        self.cmd_all_check.setChecked(not it.match_any)
         self.restart_check.setChecked(bool(it.restart))
         self.every_spin.setValue(it.watch_interval())
         self.check_path_edit.setText(it.check_path)
@@ -438,7 +1268,7 @@ class ItemDialog(QDialog):
         if not name:
             return self._warn('이름을 입력해 주세요.', self.name_edit)
         if typ == 'exe' and not self.path_edit.text().strip():
-            return self._warn('실행 파일 경로를 입력해 주세요.', self.path_edit)
+            return self._warn('실행 파일을 정해 주세요.', self.path_edit)
         if typ == 'steam' and self.appid_spin.value() <= 0:
             return self._warn('Steam AppId 를 입력해 주세요. (1 이상의 숫자)', self.appid_spin)
         if typ == 'task' and not self.task_edit.text().strip():
@@ -455,14 +1285,20 @@ class ItemDialog(QDialog):
         it.delay = self.delay_spin.value()
         it.window = self.window_combo.currentData()
         it.enabled = self.enabled_check.isChecked()
-        it.match = self.match_edit.text().strip()
+        it.title = self._title_value()
+        it.match = self.cmd_edit.text().strip()
+        it.match_any = not self.cmd_all_check.isChecked()
         it.restart = self.restart_check.isChecked()
         every = self.every_spin.value()
         it.check_every = 0 if every == core.WATCH_INTERVAL else every
         it.check_path = self.check_path_edit.text().strip().strip('"')
-        if it.restart and not it.process_name():
+        if it.restart and not it.can_check():
+            if typ == 'steam' and it.appid > 0 and not it.process:
+                return self._warn(f'AppId {it.appid} 게임을 이 PC 에서 찾지 못했습니다(설치되어 있지 않거나 AppId 가 틀림).\n'
+                                  '게임을 켜 둔 채 [실행 중인 프로그램에서 고르기…]로 그 게임 창을 고르면 AppId 가 저절로 들어갑니다.',
+                                  self.appid_spin)
             return self._warn('꺼지면 다시 켜려면 살아 있는지 확인할 수 있어야 합니다.\n'
-                              '"프로세스 이름"(또는 python 항목이면 "명령줄 확인")을 적어 주세요.', self.process_edit)
+                              '"확인할 프로그램"이나 "창 제목"을 적어 주세요.', self.process_edit)
         self._result = it
         self.accept()
 
@@ -906,12 +1742,82 @@ class MainWindow(QMainWindow):
         h = max(int(geo.height() * 0.78), min(820, int(geo.height() * 0.95)))
         fit_to_screen(self, 0, 0, 900, 600, want_w=w, want_h=h)
         self._fitted = True
-        total = max(600, self.width() - 60)
-        for i, r in enumerate(self._col_ratios):
-            self.tree.setColumnWidth(i, int(total * r))
+        self.autosize_columns()
         h = max(300, self.height() - 200)
         log_h = min(int(h * 0.26), 220) if h >= 700 else int(h * 0.17)
         self._split.setSizes([h - log_h, log_h])
+
+    def autosize_columns(self):
+        """열 폭: 이름은 넉넉하게, 자동 실행·지금·설정·마지막 실행은 내용에 맞게, 명령은 남는 폭 전부.
+        사용자가 열 경계를 직접 끌어 바꿨으면 그 뒤로는 건드리지 않는다."""
+        if getattr(self, '_user_cols', False):
+            return
+        hdr = self.tree.header()
+        avail = self.tree.viewport().width() if self.isVisible() else self.width() - 80
+        avail = max(500, avail - 4)
+        pad = 18
+
+        fm = self.tree.fontMetrics()
+        rows = [self.tree.topLevelItem(g).child(j) for g in range(self.tree.topLevelItemCount())
+                for j in range(self.tree.topLevelItem(g).childCount())]
+
+        def content(i):  # 묶음 머리 줄(한 줄 전체를 씀)은 빼고 실제 항목 글자만 잰다
+            return max([fm.horizontalAdvance(r.text(i)) for r in rows] or [0])
+
+        def fit(i, cap):
+            w = max(content(i), hdr.sectionSizeHint(i) - pad) + pad
+            return min(w, int(avail * cap))
+
+        widths = {1: fit(1, 0.22), 2: fit(2, 0.15), 3: fit(3, 0.30), 4: fit(4, 0.30)}
+        name_content = content(0) + self.tree.indentation() + pad + 24
+        widths[0] = min(max(name_content, int(avail * 0.18)), int(avail * 0.34))
+        if self.tree.isColumnHidden(5):
+            # 명령 열을 숨겼으면(쉬운 사용 모드): 자동 실행·지금·마지막 실행은 내용만큼, 남는 폭은 이름과 설정이 나눠 쓴다
+            # (마지막 실행 열은 머리글이 늘이는 열이라, 셈이 조금 어긋나도 그 열이 흡수해 가로 스크롤이 생기지 않는다)
+            rest = avail - widths[1] - widths[2] - widths[4] - 8
+            widths[0] = max(120, int(rest * 0.55))
+            widths[3] = max(90, rest - widths[0])
+            self._sizing = True
+            try:
+                for i in range(4):
+                    self.tree.setColumnWidth(i, widths[i])
+            finally:
+                self._sizing = False
+            return
+        # 명령 열에 적어도 15% 는 남긴다: 모자라면 설정·마지막 실행부터 줄인다
+        over = sum(widths.values()) - int(avail * 0.85)
+        for i in (3, 4, 0):
+            if over <= 0:
+                break
+            cut = min(over, max(0, widths[i] - 90))
+            widths[i] -= cut
+            over -= cut
+        self._sizing = True
+        try:
+            for i, w in widths.items():
+                self.tree.setColumnWidth(i, w)
+            # 마지막 열(명령)은 남는 폭 그대로 — 넘치면 가로 스크롤 막대가 생기므로 직접 맞춘다
+            self.tree.setColumnWidth(5, max(80, avail - sum(widths.values())))
+        finally:
+            self._sizing = False
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        # 창 크기가 바뀌면 열 폭도 다시(내용 기준) — 가로 스크롤 막대가 생기지 않게
+        QTimer.singleShot(0, self.autosize_columns)
+
+    def _on_section_resized(self, idx, *_):
+        # 보이는 마지막 열(명령, 쉬운 사용 모드면 마지막 실행)은 창 크기에 따라 저절로 늘고 줄므로 사용자 조작으로 보지 않는다
+        last = max(i for i in range(self.tree.columnCount()) if not self.tree.isColumnHidden(i))
+        if idx >= last:
+            return
+        if not getattr(self, '_sizing', False) and self.isVisible():
+            self._user_cols = True   # 사용자가 직접 바꾼 폭은 유지하고, 다음에 켤 때도 그대로(조금 뒤 한 번에 저장)
+            if not hasattr(self, '_col_save_timer'):
+                self._col_save_timer = QTimer(self)
+                self._col_save_timer.setSingleShot(True)
+                self._col_save_timer.timeout.connect(self._save_column_widths)
+            self._col_save_timer.start(600)
 
     def closeEvent(self, ev):
         if self._quitting or self.tray is None:
@@ -944,7 +1850,7 @@ class MainWindow(QMainWindow):
 
         # 상단 바
         top = QHBoxLayout()
-        self.launcher_label = QLabel('로그온 자동 실행: 확인 중…')
+        self.launcher_label = QLabel('시작 관리자 자동 실행: 확인 중…')
         self.launcher_label.setWordWrap(True)
         self.launcher_label.setStyleSheet('font-weight:600;')
         self.launcher_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -964,32 +1870,85 @@ class MainWindow(QMainWindow):
         self.warn_box.hide()
         self.btn_register = QPushButton('로그온 때 자동 실행 켜기')
         self.btn_register.clicked.connect(self.on_register)
-        self.btn_unregister = QPushButton('로그온 때 자동 실행 끄기')
+        self.btn_unregister = QPushButton('시작 관리자 멈추기')
+        self.btn_unregister.setToolTip('로그인 때 시작 관리자가 켜지지 않게 합니다 (시작 관리자로 옮긴 항목도 켜지지 않음)')
         self.btn_unregister.clicked.connect(self.on_unregister)
         self.btn_refresh = QPushButton('새로 고침')
         self.btn_refresh.clicked.connect(self.on_refresh_clicked)
         self.btn_folder = QPushButton('설정 폴더')
         self.btn_folder.setToolTip(f'설정·기록 파일이 있는 폴더 열기\n{core.DATA_DIR}')
-        self.btn_folder.clicked.connect(lambda: os.startfile(str(core.DATA_DIR)))
+        self.btn_folder.clicked.connect(self._open_data_dir)
+        # ⋯ 더보기: 드물게 쓰거나 위험한 일(시작 관리자 멈추기 등). 쉬운 사용 모드에선 여기에만 있다
+        self.btn_more = QPushButton('⋯ 더보기')
+        more = QMenu(self)
+        self.act_stop = more.addAction('시작 관리자 멈추기 (로그인 때 아무것도 켜지 않음)…')
+        self.act_stop.triggered.connect(self.on_unregister)
+        more.addAction('설정 폴더 열기').triggered.connect(self._open_data_dir)
+        more.addAction('열 폭 원래대로').triggered.connect(self.reset_column_widths)
+        more.aboutToShow.connect(lambda: self.act_stop.setEnabled(bool(getattr(self, '_launcher_registered', False))))
+        self.btn_more.setMenu(more)
+        # 쉬운 사용 모드에서 아직 자동 실행을 안 켰으면: 크게 강조한 안내 + 버튼 (이걸 눌러야 로그인 때 무엇이든 켜짐)
+        self.setup_banner = QFrame()
+        self.setup_banner.setStyleSheet('QFrame#setup { background:#fff4c2; border:2px solid #e0a800; border-radius:8px; }')
+        self.setup_banner.setObjectName('setup')
+        sb = QHBoxLayout(self.setup_banner)
+        sb.setContentsMargins(14, 10, 14, 10)
+        sb_text = QLabel('⚠ 아직 준비가 끝나지 않았습니다.\n'
+                         '오른쪽 버튼을 눌러야 로그인할 때 시작 관리자가 켜지고, 시작 관리자가 켜는 항목들도 켜집니다.')
+        sb_text.setWordWrap(True)
+        f = sb_text.font()
+        f.setPointSizeF(f.pointSizeF() * 1.15)
+        f.setBold(True)
+        sb_text.setFont(f)
+        sb_text.setStyleSheet('color:#6b4a00; background:transparent; border:none;')
+        self.btn_setup = QPushButton('로그온 때 자동 실행 켜기')
+        bf = self.btn_setup.font()
+        bf.setPointSizeF(bf.pointSizeF() * 1.25)
+        bf.setBold(True)
+        self.btn_setup.setFont(bf)
+        self.btn_setup.setStyleSheet('QPushButton { background:#2f6fd6; color:white; border:none; border-radius:6px;'
+                                     ' padding:10px 22px; }'
+                                     'QPushButton:hover { background:#1f5cc0; }')
+        self.btn_setup.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_setup.clicked.connect(self.on_register)
+        sb.addWidget(sb_text, 1)
+        sb.addWidget(self.btn_setup, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.setup_banner.hide()
         top_btns = QWidget()
         tf = FlowLayout(top_btns, align_right=True)
-        tf.addWidgets(self.btn_register, self.btn_unregister, self.btn_folder, self.btn_refresh)
+        tf.addWidgets(self.btn_register, self.btn_unregister, self.btn_folder, self.btn_refresh, self.btn_more)
         top_btns.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         top.addWidget(top_btns, 0)
         self._top_btns = top_btns
         root.addLayout(top)
+        root.addWidget(self.setup_banner)
         root.addWidget(self.warn_box)
+        # 쉬운 사용 모드 안내(처음 쓰는 사람용 한 줄 설명)
+        self.guide_label = QLabel(EASY_GUIDE)
+        self.guide_label.setWordWrap(True)
+        self.guide_label.setStyleSheet('QLabel { background:#eef4fd; border:1px solid #cfdcf3; border-radius:6px;'
+                                       ' padding:6px 10px; color:#23406b; }')
+        root.addWidget(self.guide_label)
 
         # 트리
-        self.tree = QTreeWidget()
-        self.tree.setColumnCount(5)
-        self.tree.setHeaderLabels(['이름', '상태', '실행 중', '설명', '명령'])
+        self.tree = EntryTree()
+        self.tree.moved.connect(self._on_dragged)
+        self.tree.setColumnCount(6)
+        self.tree.setHeaderLabels(['이름', '자동 실행', '지금', '설정', '마지막 실행', '명령'])
+        hi = self.tree.headerItem()
+        hi.setToolTip(1, '로그인할 때 자동으로 켜는지.\n함 / 안 함 / 시작 관리자가 함(시작 관리자로 옮긴 항목)\n'
+                         '작업 스케줄러 항목은 언제 켜지는지(로그온 때·매일 등)도 함께 보입니다.')
+        hi.setToolTip(2, '지금 실행 중인지')
+        hi.setToolTip(3, '시작 관리자가 켜는 항목의 설정: 기다릴 시간·최소화·꺼지면 다시 켜기')
+        hi.setToolTip(4, '마지막으로 켠 때와 결과')
         self.tree.setRootIsDecorated(False)
         self.tree.setIndentation(14)
         self.tree.setAlternatingRowColors(True)
         self.tree.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.tree.setUniformRowHeights(True)
+        _ih = max(9, int(self.tree.fontMetrics().height() * 0.62))  # 톱니 아이콘: 글자보다 조금 작게
+        self.tree.setIconSize(QSize(_ih, _ih))
         self.tree.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self.on_context_menu)
@@ -1004,17 +1963,19 @@ class MainWindow(QMainWindow):
         hdr.setSortIndicatorShown(False)
         hdr.setToolTip('머리글을 누르면 정렬: 오름차순 → 내림차순 → 기본(상태 → 실행 중 → 이름)')
         hdr.sectionClicked.connect(self.on_header_clicked)
-        self._col_ratios = (0.22, 0.09, 0.09, 0.30)  # 마지막 열(명령)은 남는 폭을 채움
-        for i, w in enumerate((260, 130, 90, 300, 300)):
+        hdr.sectionResized.connect(self._on_section_resized)
+        self._col_ratios = (0.20, 0.09, 0.08, 0.17, 0.20)  # 마지막 열(명령)은 남는 폭을 채움
+        for i, w in enumerate((240, 110, 90, 200, 240, 300)):
             self.tree.setColumnWidth(i, w)
 
         # 버튼 줄
         bar_w = QWidget()
         bar = FlowLayout(bar_w)
-        self.btn_toggle = QPushButton('켜기/끄기')
+        self.btn_toggle = QPushButton('자동 실행 켜기/끄기')
         self.btn_adopt = QPushButton('시작 관리자가 켜도록 옮기기')
         self.btn_adopt.setToolTip('Windows 자동 실행은 끄고, 대신 시작 관리자가 로그온 때 켭니다 (순서·지연·최소화 설정 가능)')
-        self.btn_settings = QPushButton('설정…')
+        self.btn_settings = QPushButton('설정 바꾸기')
+        self.btn_settings.setIcon(gear_icon())
         self.btn_up = QPushButton('위로')
         self.btn_down = QPushButton('아래로')
         self.btn_run = QPushButton('지금 실행')
@@ -1032,8 +1993,23 @@ class MainWindow(QMainWindow):
         self.btn_run.clicked.connect(self.on_run_now)
         self.btn_release.clicked.connect(self.on_release)
         self.btn_new.clicked.connect(self.on_new)
-        bar.addWidgets(self.btn_toggle, self.btn_adopt, self.btn_settings, self.btn_up, self.btn_down,
-                       self.btn_run, self.btn_release, self.btn_delete, self.btn_new)
+        self.pick_hint = QLabel('표에서 줄을 하나 누르면, 그 프로그램에 쓸 수 있는 버튼이 여기에 나옵니다.')
+        self.pick_hint.setStyleSheet('color:#6b7280;')
+        # 위로·아래로: 화살표만, 맨 오른쪽 / 새 관리 항목: 다른 버튼과 구분되게 파란 버튼
+        self.btn_up.setText('▲')
+        self.btn_up.setToolTip('위로 (먼저 켬) — 끌어다 놓아도 됩니다')
+        self.btn_down.setText('▼')
+        self.btn_down.setToolTip('아래로 (나중에 켬) — 끌어다 놓아도 됩니다')
+        for b in (self.btn_up, self.btn_down):
+            b.setFixedWidth(b.sizeHint().height() + 8)
+        self.btn_new.setText('+ 새 관리 항목…')
+        self.btn_new.setToolTip('로그인할 때 켤 프로그램을 새로 추가합니다')
+        self.btn_new.setStyleSheet('QPushButton { background:#2f6fd6; color:white; border:1px solid #2a63c0;'
+                                   ' border-radius:4px; padding:4px 14px; font-weight:600; }'
+                                   'QPushButton:hover { background:#1f5cc0; }'
+                                   'QPushButton:disabled { background:#9db8e6; border-color:#9db8e6; }')
+        bar.addWidgets(self.pick_hint, self.btn_settings, self.btn_toggle, self.btn_adopt,
+                       self.btn_run, self.btn_release, self.btn_delete, self.btn_new, self.btn_up, self.btn_down)
 
         upper = QWidget()
         ul = QVBoxLayout(upper)
@@ -1070,14 +2046,91 @@ class MainWindow(QMainWindow):
 
         self.statusBar().showMessage('준비')
         self._build_version_widgets()
+        # 맨 아래 줄: 쉬운 사용 모드(처음 받으면 켜짐)
+        self._easy = bool(self._ups.get('easy_mode', True))
+        self.easy_check = QCheckBox('쉬운 사용 모드')
+        self.easy_check.setIcon(easy_icon())
+        self.easy_check.setToolTip('켜면: 안내 문구가 보이고, 기록이 쉬운 말로 나오고, 명령 열·실패 코드 같은 기술 정보를 숨깁니다.\n'
+                                   '끄면: 모든 정보를 그대로 보여 줍니다.')
+        self.easy_check.setChecked(self._easy)
+        self.easy_check.toggled.connect(self.set_easy_mode)
+        self.statusBar().insertPermanentWidget(0, self.easy_check)
+        self._apply_easy()
         self.update_buttons()
+
+    # ── 쉬운 사용 모드 ──
+    def set_easy_mode(self, on: bool):
+        self._easy = bool(on)
+        self._ups['easy_mode'] = self._easy
+        try:
+            updater.save_settings(core.DATA_DIR, self._ups)
+        except Exception:  # noqa: BLE001
+            pass
+        self._apply_easy()
+        self.refresh_launcher_status()
+        self.refresh_log()
+        if self._entries:
+            self._populate(self._entries)
+
+    def _apply_easy(self):
+        self.guide_label.setVisible(self._easy)
+        self.tree.setColumnHidden(5, self._easy)  # 명령 열 (없으면 남는 폭은 이름·설정이 나눔 — autosize_columns)
+        if self._easy:
+            self.log_view.setFont(QApplication.font())
+        else:
+            mono = QFont('Consolas', 9)
+            mono.setStyleHint(QFont.StyleHint.Monospace)
+            self.log_view.setFont(mono)
+        self.btn_folder.setVisible(not self._easy)
+        # 열 폭: 이 모드에서 사용자가 바꿔 둔 폭이 있으면 그대로, 없으면 내용에 맞춰 자동
+        self._user_cols = False
+        self._restore_column_widths()
+        if not self._user_cols:
+            QTimer.singleShot(0, self.autosize_columns)
+        if hasattr(self, 'pick_hint'):
+            self.update_buttons()
+
+    # ── 열 폭 기억 (쉬운 사용 모드 켬/끔 따로) ──
+    def _col_key(self) -> str:
+        return 'col_widths_easy' if getattr(self, '_easy', False) else 'col_widths'
+
+    def _restore_column_widths(self):
+        ws = self._ups.get(self._col_key()) or []
+        if len(ws) < 5 or not all(isinstance(w, int) and w > 20 for w in ws[:5]):
+            return
+        self._sizing = True
+        try:
+            for i, w in enumerate(ws[:5]):
+                self.tree.setColumnWidth(i, w)
+        finally:
+            self._sizing = False
+        self._user_cols = True
+
+    def _save_column_widths(self):
+        self._ups[self._col_key()] = [self.tree.columnWidth(i) for i in range(5)]
+        try:
+            updater.save_settings(core.DATA_DIR, self._ups)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def reset_column_widths(self):
+        self._ups[self._col_key()] = []
+        try:
+            updater.save_settings(core.DATA_DIR, self._ups)
+        except Exception:  # noqa: BLE001
+            pass
+        self._user_cols = False
+        self.autosize_columns()
+
+    def _open_data_dir(self):
+        os.startfile(str(core.DATA_DIR))
 
     # ── 상태 표시 ──
     def refresh_launcher_status(self):
         try:
             info = core.launcher_task_info()
         except Exception as e:  # noqa: BLE001
-            self.launcher_label.setText(f'로그온 자동 실행: 확인 실패 ({e})')
+            self.launcher_label.setText(f'시작 관리자 자동 실행: 확인 실패 ({e})')
             self._launcher_registered = None
             self.btn_register.setText('로그온 때 자동 실행 켜기')
             self.btn_register.setVisible(True)
@@ -1087,15 +2140,15 @@ class MainWindow(QMainWindow):
         self._launcher_path_ok = bool(info is None or info.get('path_ok', True))
         if info is None:
             self.warn_box.hide()
-            self.launcher_label.setText('로그온 자동 실행: 꺼짐 (로그온 때 아무것도 켜지 않음)')
+            self.launcher_label.setText('시작 관리자 자동 실행: 안 함 (로그온 때 아무것도 켜지 않음)')
         else:
             last = (info.get('last') or '').split('+')[0].split('.')[0].strip()
             if not last or last.startswith(('1899', '1999', '1601', '1900')):
                 last_text = '아직 실행 안 됨'
             else:
-                last_text = f'{last} ({info.get("result", "")})'
-            state = '켜짐' if info.get('enabled') else '꺼짐 (작업 스케줄러에서 사용 안 함)'
-            text = f'로그온 자동 실행: {state} · 마지막 실행 {last_text}'
+                last_text = f'{core.when_text(last)} ({info.get("result", "")})'
+            state = '함' if info.get('enabled') else '안 함 (작업 스케줄러에서 꺼 둠)'
+            text = f'시작 관리자 자동 실행: {state} · 마지막 실행 {last_text}'
             if info.get('running'):
                 text += f' · 감시 중 (마지막 확인 {info.get("watching", "")[-8:]})'
             if not self._launcher_path_ok:
@@ -1121,15 +2174,38 @@ class MainWindow(QMainWindow):
         self.btn_register.setEnabled(True)
         self.btn_unregister.setVisible(bool(self._launcher_registered))
         self.btn_unregister.setEnabled(bool(self._launcher_registered))
+        easy = getattr(self, '_easy', False)
+        # 쉬운 사용 모드에서 아직 자동 실행을 안 켰으면 크게 강조한 안내를 띄우고, 위쪽 작은 켜기 버튼은 숨긴다
+        need_setup = easy and not enabled
+        self.setup_banner.setVisible(need_setup)
+        if need_setup:
+            self.btn_register.setVisible(False)
+        # '시작 관리자 멈추기'·'설정 폴더'는 쉬운 사용 모드에선 ⋯ 더보기 메뉴에만
+        self.btn_unregister.setVisible(bool(self._launcher_registered) and not easy)
+        self.btn_folder.setVisible(not easy)
+        if easy:
+            # 쉬운 사용 모드: 정상인지 아닌지만 (자세한 상태는 마우스를 올리면)
+            self.launcher_label.setToolTip(self.launcher_label.text())
+            if not enabled:
+                self.launcher_label.setText('⚠ 로그인 때 자동 실행이 꺼져 있어, 시작 관리자가 아무것도 켜지 않습니다')
+            elif not self._launcher_path_ok:
+                self.launcher_label.setText('⚠ 확인이 필요합니다 (아래 안내를 보세요)')
+            else:
+                self.launcher_label.setText('✓ 정상 동작 중')
+        else:
+            self.launcher_label.setToolTip('')
 
     def refresh_log(self):
         try:
             text = core.read_log_tail()
         except Exception as e:  # noqa: BLE001
             text = f'(기록을 읽지 못함: {e})'
+        if getattr(self, '_easy', False) and text and not text.startswith('(기록을'):
+            text = easy_log(text)
         self.log_view.setPlainText(text or '(아직 실행 기록이 없습니다)')
         bar = self.log_view.verticalScrollBar()
         bar.setValue(bar.maximum())
+        QTimer.singleShot(0, lambda: bar.setValue(bar.maximum()))  # 글꼴이 바뀐 직후엔 줄 배치가 늦게 끝나므로 한 번 더 맨 아래로
 
     # ── 목록 갱신 ──
     def _modal_open(self) -> bool:
@@ -1187,7 +2263,7 @@ class MainWindow(QMainWindow):
         return (self._state_rank(e), self._run_rank(e), e.name.casefold())
 
     def _sorted(self, es: list[core.Entry], keep_order: bool = False) -> list[core.Entry]:
-        """그룹 안 정렬. 기본: 상태(켜진 것 위) → 실행 중 → 이름(abc·가나다).
+        """그룹 안 정렬. 기본: 자동 실행(하는 것 위) → 지금 실행 중 → 이름(abc·가나다).
         머리글을 누르면 그 열 기준 오름/내림차순, 같은 값끼리는 기본 순서.
         관리 실행기는 켜는 순서가 의미 있으므로 늘 설정 순서 그대로 둔다."""
         if keep_order:
@@ -1199,8 +2275,9 @@ class MainWindow(QMainWindow):
                 0: lambda e: e.name.casefold(),
                 1: self._state_rank,
                 2: self._run_rank,
-                3: lambda e: e.detail.casefold(),
-                4: lambda e: e.command.casefold(),
+                3: lambda e: (e.opts or '').casefold(),
+                4: lambda e: e.last_time or '',
+                5: lambda e: e.command.casefold(),
             }
             result.sort(key=keys[col], reverse=self._sort_desc)  # 안정 정렬이라 같은 값은 기본 순서 유지
         return result
@@ -1231,6 +2308,8 @@ class MainWindow(QMainWindow):
         order = list(core.SOURCE_LABELS.keys())
         groups: dict[str, list[core.Entry]] = {}
         for e in entries:
+            if self._easy and e.source == 'task' and e.name == core.LAUNCHER_TASK:
+                continue  # 시작 관리자 자신을 켜는 작업: 쉬운 사용 모드에선 숨김(맨 위 상태 줄이 같은 정보)
             groups.setdefault(e.source, []).append(e)
         sources = sorted(groups, key=lambda s: order.index(s) if s in order else 99)
 
@@ -1240,46 +2319,73 @@ class MainWindow(QMainWindow):
         select_item = None
         for src in sources:
             es = self._sorted(groups[src], keep_order=(src == 'managed'))
-            head = QTreeWidgetItem([f'{es[0].source_label}  ({len(es)})'])
+            label = es[0].source_label
+            if self._easy and src in EASY_GROUP_NOTE:
+                label += f' — {EASY_GROUP_NOTE[src]}'
+            head = QTreeWidgetItem([f'{label}  ({len(es)})'])
             head.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            if src in GROUP_HELP:
+                head.setToolTip(0, GROUP_HELP[src])
             f = head.font(0)
             f.setBold(True)
-            for c in range(5):
+            for c in range(6):
                 head.setFont(c, f)
                 head.setBackground(c, QBrush(QColor('#e8eef7')))
                 head.setForeground(c, QBrush(QColor('#23406b')))
             self.tree.addTopLevelItem(head)
+            head.setFirstColumnSpanned(True)  # 묶음 이름은 열 너비에 안 잘리게 한 줄 전체를 씀
             for e in es:
-                name = e.name + ('   🛡' if e.needs_admin else '')
+                name = e.name + ('  (관리자 권한)' if e.needs_admin else '')
+                is_launcher = e.source == 'task' and e.name == core.LAUNCHER_TASK
+                if is_launcher:
+                    name += '  (시작 관리자 자신 · [시작 관리자 멈추기]로 끔)'
                 if e.adopted_by:
-                    state = '시작 관리자가 켬'
+                    state = '시작 관리자가 함'
                 else:
-                    state = '켜짐' if e.enabled else '꺼짐'
+                    state = '함' if e.enabled else '안 함'
+                opts = e.opts
+                if e.source == 'task':
+                    # 작업 스케줄러의 '언제 켜지는지'는 설정이 아니라 자동 실행 정보 → 자동 실행 칸에 함께
+                    if e.enabled and e.opts == '정해진 때 없음':
+                        state = '직접 켤 때만'  # 정해진 때가 없으면 다른 프로그램·사람이 켤 때만 돈다
+                    elif e.opts:
+                        state = f'{state} · {e.opts}'
+                    opts = ''
+                if e.source == 'managed' and e.name == core.SELF_ITEM_NAME:
+                    e.running = True  # 시작 관리자 자신(트레이) — 이 창이 떠 있으니 실행 중
                 run = '?' if e.running is None else ('● 실행 중' if e.running else '–')
-                row = QTreeWidgetItem([name, state, run, e.detail, e.command])
+                last = e.last
+                if self._easy and (' · 실패' in last or ' · 종료 코드' in last):
+                    last = last.split(' · ')[0]  # 실패·종료 코드는 일반 사용자에게 의미가 없어 숨긴다(끄면 보임)
+                row = QTreeWidgetItem([name, state, run, opts, last, e.command])
                 row.setData(0, ROLE_ENTRY, e)
                 tip = e.command
+                if e.source == 'managed' and e.name == core.SELF_ITEM_NAME:
+                    tip = ('지금 보고 있는 이 프로그램(시작 관리자 창)입니다.\n'
+                           '로그온 때 창은 숨긴 채 작업 표시줄 오른쪽 시계 옆에 아이콘으로 켜 둡니다.\n'
+                           '끄면 아이콘만 뜨지 않고, 아래 항목들은 그대로 켜집니다.')
                 if e.needs_admin:
                     tip = '관리자 권한 필요 (켜기/끄기 때 확인 창이 뜰 수 있음)\n' + tip
                 row.setToolTip(0, tip)
-                row.setToolTip(3, e.detail)
-                row.setToolTip(4, e.command)
+                row.setToolTip(1, state)
+                row.setToolTip(3, (e.opts_tip or e.opts) if opts else '')
+                row.setToolTip(4, e.last)
+                row.setToolTip(5, e.command)
                 if e.needs_admin:
                     row.setToolTip(0, '관리자 권한 필요\n' + e.command)
                 if e.running:
                     row.setForeground(2, QBrush(QColor('#1a8a3a')))
                 inactive = (not e.enabled) or bool(e.adopted_by)
-                if inactive:
-                    for c in range(5):
+                if inactive:  # '함'은 보통 글자색(파란색이면 눌러지는 링크처럼 보임), 꺼진 항목만 회색
+                    for c in range(6):
                         row.setForeground(c, grey)
-                elif e.enabled:
-                    row.setForeground(1, QBrush(QColor('#1a6fd0')))
-                if core.STOPPED_PREFIX in (e.detail or ''):
-                    row.setForeground(3, QBrush(QColor('#c62828')))
+                if core.STOPPED_PREFIX in (e.last or ''):
+                    row.setForeground(4, QBrush(QColor('#c62828')))
                 head.addChild(row)
                 if sel and e.key == sel:
                     select_item = row
             head.setExpanded(True)
+        self.autosize_columns()
         self.tree.setUpdatesEnabled(True)
         self._update_tray_tooltip()
         if select_item is not None:
@@ -1289,24 +2395,46 @@ class MainWindow(QMainWindow):
 
     # ── 버튼 상태 ──
     def update_buttons(self):
+        """고른 줄에 쓸 수 있는 버튼만 보인다(회색 버튼을 늘어놓지 않음). 아무것도 안 골랐으면 안내 한 줄과 [새 관리 항목…]만.
+        '목록에서 삭제'는 위험하고 드물게 쓰므로 버튼 줄에는 두지 않고 오른쪽 클릭 메뉴에만 나온다."""
         e = self.selected_entry()
         busy = self._busy > 0
         managed = bool(e and e.source == 'managed')
         adoptable = bool(e and e.source.startswith(ADOPTABLE_PREFIX) and not e.adopted_by)
-        self.btn_toggle.setEnabled(bool(e) and not busy)
+        launcher_task = bool(e and e.source == 'task' and e.name == core.LAUNCHER_TASK)
+        is_self = bool(managed and e.name == core.SELF_ITEM_NAME)
         if e:
-            self.btn_toggle.setText('끄기' if e.enabled else '켜기')
+            self.btn_toggle.setText('자동 실행 끄기' if e.enabled else '자동 실행 켜기')
         else:
-            self.btn_toggle.setText('켜기/끄기')
-        self.btn_adopt.setEnabled(adoptable and not busy)
-        for b in (self.btn_up, self.btn_down, self.btn_run, self.btn_release):
-            b.setEnabled(managed and not busy)
-        deletable = bool(e) and not e.adopted_by and e.key != 'task:?' and not (
-            e.source == 'task' and e.name == core.LAUNCHER_TASK) and not (
+            self.btn_toggle.setText('자동 실행 켜기/끄기')
+        # 옮겨 온 항목은 '원래대로 돌려놓기', 직접 만든 항목은 '시작 관리자에서 빼기'
+        origin = False
+        if managed:
+            it = self._find_item(e.managed_id)
+            origin = bool(it and it.origin)
+        self.btn_release.setText('원래대로 돌려놓기' if origin else '시작 관리자에서 빼기')
+        self.btn_release.setToolTip('시작 관리자가 켜는 목록에서 빼고, 옮겨 오기 전 Windows 자동 실행을 다시 켭니다' if origin
+                                   else '시작 관리자가 켜는 목록에서 뺍니다 (로그인 때 더는 켜지 않음)')
+        deletable = bool(e) and not e.adopted_by and e.key != 'task:?' and not launcher_task and not (
             e.source == 'managed' and e.name == core.SELF_ITEM_NAME)
-        self.btn_delete.setEnabled(deletable and not busy)
-        # 설정(최소화·지연 등)은 Run·폴더 항목에도 연다: 저장하면 시작 관리자가 켜도록 옮겨진다.
-        self.btn_settings.setEnabled(bool(e and (managed or adoptable or e.adopted_by)) and not busy)
+        applicable = {
+            self.btn_toggle: bool(e) and not launcher_task,  # 시작 관리자 자신의 작업은 맨 위 버튼으로만
+            self.btn_adopt: adoptable,
+            # 설정(최소화·지연 등)은 Run·폴더 항목에도 연다: 저장하면 시작 관리자가 켜도록 옮겨진다.
+            self.btn_settings: bool(e and (managed or adoptable or e.adopted_by)),
+            self.btn_up: managed, self.btn_down: managed,
+            # 시작 관리자 자신의 항목은 '지금 실행'(이미 떠 있음)·'빼기'(빼면 로그인 때 아이콘이 안 뜸)를 막는다
+            self.btn_run: managed and not is_self, self.btn_release: managed and not is_self,
+            self.btn_delete: deletable,
+        }
+        for b, ok in applicable.items():
+            b.setEnabled(ok and not busy)
+            if self._easy:
+                # 쉬운 사용 모드: 고른 줄에 쓸 수 있는 버튼만. 삭제는 오른쪽 클릭 메뉴에만
+                b.setVisible(ok and b is not self.btn_delete)
+            else:
+                b.setVisible(True)  # 끄면 예전처럼 모든 버튼을 늘 보여 준다(못 쓰는 건 회색)
+        self.pick_hint.setVisible(self._easy and e is None)
         self.btn_new.setEnabled(not busy)
 
     # ── 공통 작업 실행 ──
@@ -1364,7 +2492,7 @@ class MainWindow(QMainWindow):
                  f'({core.APP_DIR})')
         else:
             q = ('로그온 때 시작 관리자가 자동으로 켜지게 할까요?\n'
-                 '켜지면 트레이에 뜨고, "시작 관리자가 켜는 항목"을 순서대로 켭니다.\n'
+                 '켜지면 작업 표시줄 오른쪽(시계 옆)에 아이콘으로 뜨고, "시작 관리자가 켜는 항목"을 순서대로 켭니다.\n'
                  '(작업 스케줄러에 일반 권한으로 등록되며 언제든 끌 수 있습니다.)')
         if not self._confirm(q):
             return
@@ -1376,13 +2504,16 @@ class MainWindow(QMainWindow):
         self.run_task(core.register_launcher, after, '로그온 자동 실행 설정 중…', refresh=False)
 
     def on_unregister(self):
-        if not self._confirm('로그온 때 자동 실행을 끌까요?\n'
-                             '끄면 로그온 때 시작 관리자와 "시작 관리자가 켜는 항목"이 자동으로 켜지지 않습니다.'):
+        n = sum(1 for x in self._entries if x.source == 'managed' and x.enabled and x.name != core.SELF_ITEM_NAME)
+        if not self._confirm('시작 관리자를 멈출까요?\n\n'
+                             f'· 로그인해도 시작 관리자와, 시작 관리자가 켜는 항목 {n}개가 켜지지 않습니다.\n'
+                             '· Windows 가 켜는 항목(작업 스케줄러·시작 앱 등)은 그대로 켜집니다.\n'
+                             '· 다시 켜려면 맨 위 [로그온 때 자동 실행 켜기]를 누르세요.'):
             return
 
         def after(_):
             self.refresh_launcher_status()
-            self.statusBar().showMessage('로그온 때 자동 실행을 껐습니다.')
+            self.statusBar().showMessage('시작 관리자를 멈췄습니다. 로그인 때 시작 관리자가 켜는 항목은 켜지지 않습니다.')
 
         self.run_task(core.unregister_launcher, after, '로그온 자동 실행 끄는 중…', refresh=False)
 
@@ -1455,6 +2586,11 @@ class MainWindow(QMainWindow):
             new = dlg.item()
             self.run_task(lambda: core.update_item(new), None, '추가 중…', keep_key=f'managed:{new.id}')
 
+    def _on_dragged(self, item_id: str, offset: int):
+        e = next((x for x in self._entries if x.managed_id == item_id), None)
+        self.run_task(lambda: core.move_item(item_id, offset), None, '순서 바꾸는 중…',
+                      keep_key=e.key if e else None)
+
     def on_move(self, offset: int):
         e = self.selected_entry()
         if not e or e.source != 'managed':
@@ -1476,9 +2612,31 @@ class MainWindow(QMainWindow):
                 show_warning(self, f'"{it.name}": {result}')
             else:
                 self._notify(f'"{it.name}": {result}')
+                if str(result).startswith('켬') and it.can_check():
+                    QTimer.singleShot(8000, lambda: self._check_after_run(it))
             self.statusBar().showMessage(f'"{it.name}": {result}')
 
         self.run_task(lambda: core.launch_item(it), after, f'"{it.name}" 실행 중…{extra}', keep_key=e.key)
+
+    def _check_after_run(self, it):
+        """[지금 실행] 8초 뒤에도 이 항목이 실행 중으로 안 보이면, 확인할 프로그램을 다시 지정하라고 알린다."""
+        try:
+            found = core.find_pids(it)
+        except Exception:  # noqa: BLE001
+            return
+        if found:
+            return
+        box = make_box(self, QMessageBox.Icon.Information,
+                       f'"{it.name}"을(를) 켰지만, 실행 중인지 확인하지 못했습니다.\n\n'
+                       '켜는 파일과 실제로 계속 떠 있는 프로그램이 다를 수 있습니다\n'
+                       '(예: Update.exe 로 켜면 Discord.exe, 실행 파일이 powershell.exe 로 스크립트를 띄움).\n'
+                       '이대로면 중복 실행 방지·꺼지면 다시 켜기·최소화가 제대로 되지 않습니다.\n\n'
+                       '설정 창의 [실행 중인 프로그램에서 고르기…] → [실행 파일 실행해보기]로\n'
+                       '실제로 떠 있는 프로그램을 고르세요.\n'
+                       'powershell·python 처럼 스크립트를 띄우는 프로그램이면 구분 글자(스크립트 이름)도 함께 채워집니다.')
+        box.setWindowModality(Qt.WindowModality.NonModal)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        box.show()
 
     def on_release(self):
         e = self.selected_entry()
@@ -1513,7 +2671,7 @@ class MainWindow(QMainWindow):
                 text += f'· 옮겨 오기 전 원래 항목({it.origin.get("name")})도 같이 지웁니다.\n'
         if e.needs_admin:
             text += '· 관리자 권한 확인 창이 뜰 수 있습니다.\n'
-        text += f'· 지우기 전 내용은 백업해 둡니다:\n  {core.BACKUP_DIR}\n\n끄기만 하려면 "아니요" 후 "끄기"를 누르세요.'
+        text += f'· 지우기 전 내용은 백업해 둡니다:\n  {core.BACKUP_DIR}\n\n자동 실행만 멈추려면 "아니요" 후 "자동 실행 끄기"를 누르세요.'
         if not self._confirm(text):
             return
         self.run_task(lambda: core.delete_entry(e),
@@ -1544,7 +2702,8 @@ class MainWindow(QMainWindow):
         ]
         for btn, fn in actions:
             if btn.isEnabled():
-                act = QAction(btn.text(), menu)
+                label = {self.btn_up: '▲ 위로', self.btn_down: '▼ 아래로'}.get(btn, btn.text())
+                act = QAction(label, menu)
                 act.triggered.connect(fn)
                 menu.addAction(act)
         if not menu.isEmpty():
@@ -1561,7 +2720,15 @@ class MainWindow(QMainWindow):
 # ───────────────────────── 앱 설정 ─────────────────────────
 
 def apply_style(app: QApplication):
-    app.setStyle('Fusion')
+    from PyQt6.QtWidgets import QProxyStyle, QStyle
+
+    class _Style(QProxyStyle):
+        def styleHint(self, hint, option=None, widget=None, returnData=None):
+            if hint == QStyle.StyleHint.SH_ToolTip_WakeUpDelay:
+                return 300  # 툴팁이 빨리 뜨게(기본 약 0.7초)
+            return super().styleHint(hint, option, widget, returnData)
+
+    app.setStyle(_Style('Fusion'))
     app.setFont(QFont('Malgun Gothic', 9))
     pal = QPalette()
     pal.setColor(QPalette.ColorRole.Window, QColor('#f5f6f8'))
@@ -1582,11 +2749,52 @@ def apply_style(app: QApplication):
         QPushButton:disabled { color: #a8a8a8; background: #f1f2f4; }
         QTreeWidget { border: 1px solid #d3d7de; border-radius: 5px; }
         QTreeWidget::item { padding: 3px 2px; }
+        QTreeWidget::item:hover { background: #e6effb; }
+        QTreeWidget::item:selected { background: #2f6fd6; color: #ffffff; }
         QHeaderView::section { background: #eceff4; padding: 5px; border: none;
                                border-right: 1px solid #d3d7de; font-weight: 600; }
         QLineEdit, QSpinBox, QComboBox, QPlainTextEdit { border: 1px solid #c5cad3; border-radius: 4px; padding: 3px; }
+        QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled { background: #eceef2; color: #9a9a9a; border-color: #d6d9df; }
         QTabWidget::pane { border: 1px solid #d3d7de; border-radius: 5px; background: #ffffff; }
-    """)
+    """ + _spin_style())
+
+
+def _spin_style() -> str:
+    """숫자 칸(QSpinBox)의 올림/내림 화살표: 스타일시트를 쓰면 기본 화살표가 거의 안 보이므로 직접 그린 화살표로."""
+    import tempfile
+    folder = Path(tempfile.gettempdir()) / 'StartupManager-ui'
+    try:
+        folder.mkdir(exist_ok=True)
+        from PyQt6.QtGui import QPolygonF
+        from PyQt6.QtCore import QPointF
+        for name, up, color in (('up', True, '#374151'), ('down', False, '#374151'),
+                                ('up_off', True, '#b0b4bb'), ('down_off', False, '#b0b4bb')):
+            pm = QPixmap(48, 48)
+            pm.fill(Qt.GlobalColor.transparent)
+            p = QPainter(pm)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(color))
+            pts = [(6, 34), (42, 34), (24, 12)] if up else [(6, 14), (42, 14), (24, 36)]
+            p.drawPolygon(QPolygonF([QPointF(x, y) for x, y in pts]))
+            p.end()
+            pm.save(str(folder / f'{name}.png'))
+    except Exception:  # noqa: BLE001
+        return ''
+    u = folder.as_posix()
+    return f"""
+        QSpinBox {{ padding-right: 24px; }}
+        QSpinBox::up-button, QSpinBox::down-button {{ subcontrol-origin: border; width: 22px;
+            border-left: 1px solid #c5cad3; background: #f1f3f6; }}
+        QSpinBox::up-button {{ subcontrol-position: top right; border-bottom: 1px solid #dde0e6;
+            border-top-right-radius: 4px; }}
+        QSpinBox::down-button {{ subcontrol-position: bottom right; border-bottom-right-radius: 4px; }}
+        QSpinBox::up-button:hover, QSpinBox::down-button:hover {{ background: #dce7f8; }}
+        QSpinBox::up-arrow {{ image: url({u}/up.png); width: 11px; height: 11px; }}
+        QSpinBox::down-arrow {{ image: url({u}/down.png); width: 11px; height: 11px; }}
+        QSpinBox::up-arrow:disabled, QSpinBox::up-arrow:off {{ image: url({u}/up_off.png); }}
+        QSpinBox::down-arrow:disabled, QSpinBox::down-arrow:off {{ image: url({u}/down_off.png); }}
+    """
 
 
 def selftest(win: MainWindow, app: QApplication):
