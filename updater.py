@@ -28,11 +28,14 @@ USER_AGENT = 'StartupManager-updater'
 
 
 def version_text(build: int = BUILD) -> str:
-    """202612021530 → '2026.12.02'. 0 이면 개발용."""
+    """202612021530 → '2026.12.02 15:30' (같은 날 여러 판도 구분되게 빌드 시각까지). 0 이면 개발용."""
     s = str(build)
     if build <= 0 or len(s) < 8:
         return '개발용(소스 실행)'
-    return f'{s[:4]}.{s[4:6]}.{s[6:8]}'
+    text = f'{s[:4]}.{s[4:6]}.{s[6:8]}'
+    if len(s) >= 12:
+        text += f' {s[8:10]}:{s[10:12]}'
+    return text
 
 
 # ───────────────────────── 판 정보 ─────────────────────────

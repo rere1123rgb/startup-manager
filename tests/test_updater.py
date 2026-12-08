@@ -54,7 +54,7 @@ class ManifestTest(unittest.TestCase):
             self.assertIsNone(U.Manifest.parse(bad), bad)
 
     def test_version_text(self):
-        self.assertEqual(U.version_text(202612021530), '2026.12.02')
+        self.assertEqual(U.version_text(202612021530), '2026.12.02 15:30')
         self.assertIn('개발용', U.version_text(0))
 
     def test_settings_roundtrip(self):
