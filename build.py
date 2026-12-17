@@ -44,7 +44,7 @@ cmd = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--windowe
        '--disable-windowed-traceback',  # 죽으면 오류 창 없이 바로 끝나야 업데이트 되돌리기가 동작한다
        '--name', 'StartupManager', '--icon', str(ico),
        '--distpath', str(WORK / 'dist'), '--workpath', str(WORK / 'build'), '--specpath', str(WORK),
-       '--hidden-import', 'win32com.shell.shell', '--hidden-import', 'win32timezone',
+       '--hidden-import', 'win32com.shell.shell', '--hidden-import', 'win32timezone', '--hidden-import', 'truststore',
        '--exclude-module', 'torch', '--exclude-module', 'numpy', '--exclude-module', 'tkinter',
        '--exclude-module', 'matplotlib', '--exclude-module', 'pandas',
        str(HERE / 'app.py')]

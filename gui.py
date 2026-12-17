@@ -2546,21 +2546,56 @@ class MainWindow(QMainWindow):
             self.refresh_launcher_status()
             self.statusBar().showMessage('자동 실행 경로를 고쳤습니다.' if fixing else '로그온 때 자동 실행을 켰습니다.')
 
-        self.run_task(core.register_launcher, after, '로그온 자동 실행 설정 중…', refresh=False)
+        # 멈출 때 Windows 에 돌려놓은 항목이 있으면 register_launcher 가 다시 이어받으므로 목록을 새로 읽는다
+        self.run_task(core.register_launcher, after, '로그온 자동 실행 설정 중…', refresh=True)
 
     def on_unregister(self):
-        n = sum(1 for x in self._entries if x.source == 'managed' and x.enabled and x.name != core.SELF_ITEM_NAME)
-        if not self._confirm('시작 관리자를 멈출까요?\n\n'
-                             f'· 로그인해도 시작 관리자와, 시작 관리자가 켜는 항목 {n}개가 켜지지 않습니다.\n'
-                             '· Windows 가 켜는 항목(작업 스케줄러·시작 앱 등)은 그대로 켜집니다.\n'
-                             '· 다시 켜려면 맨 위 [로그온 때 자동 실행 켜기]를 누르세요.'):
-            return
+        on_ids = {x.managed_id for x in self._entries
+                  if x.source == 'managed' and x.enabled and x.name != core.SELF_ITEM_NAME}
+        # 돌려놓을 수 있는 것: 켜 둔 관리 항목 중 레지스트리·시작프로그램 폴더에서 옮겨 온 것(원래 항목이 남아 있음)
+        movable = sum(1 for x in self._entries if x.adopted_by in on_ids and x.source in core._SOURCE_REG)
+        own = len(on_ids) - movable
 
-        def after(_):
+        if movable == 0:
+            if not self._confirm('시작 관리자를 멈출까요?\n\n'
+                                 f'· 로그인해도 시작 관리자와, 시작 관리자가 켜는 항목 {len(on_ids)}개가 켜지지 않습니다.\n'
+                                 '· Windows 가 켜는 항목(작업 스케줄러·시작 앱 등)은 그대로 켜집니다.\n'
+                                 '· 다시 켜려면 맨 위 [로그온 때 자동 실행 켜기]를 누르세요.'):
+                return
+            give_back = False
+        else:
+            text = ('시작 관리자를 멈춥니다.\n\n'
+                    f'다른 곳에서 옮겨 온 항목 {movable}개는 어떻게 할까요?\n\n'
+                    '· Windows 에 돌려놓기: 원래 자동 실행 항목을 다시 켜서, 로그온 때 Windows 가 켭니다.\n'
+                    '   (지연·최소화 같은 설정은 쓰이지 않지만 그대로 남아, 나중에 다시 켜면 이어집니다.)\n'
+                    '· 켜지 않기: 로그온 때 켜지지 않습니다.\n')
+            if own:
+                text += f'\n직접 만든 항목 {own}개는 돌려놓을 원래 항목이 없어 켜지지 않습니다.\n'
+            text += '\n다시 켜려면 맨 위 [로그온 때 자동 실행 켜기]를 누르세요.'
+            box = make_box(self, QMessageBox.Icon.Question, text)
+            box.setStandardButtons(QMessageBox.StandardButton.NoButton)
+            b_back = box.addButton('Windows 에 돌려놓기 (추천)', QMessageBox.ButtonRole.AcceptRole)
+            b_off = box.addButton('켜지 않기', QMessageBox.ButtonRole.DestructiveRole)
+            b_cancel = box.addButton('취소', QMessageBox.ButtonRole.RejectRole)
+            box.setDefaultButton(b_back)
+            box.setEscapeButton(b_cancel)
+            box.exec()
+            if box.clickedButton() not in (b_back, b_off):
+                return
+            give_back = box.clickedButton() is b_back
+
+        def work():
+            core.unregister_launcher()
+            return core.return_to_windows() if give_back else 0
+
+        def after(n):
             self.refresh_launcher_status()
-            self.statusBar().showMessage('시작 관리자를 멈췄습니다. 로그인 때 시작 관리자가 켜는 항목은 켜지지 않습니다.')
+            if give_back:
+                self.statusBar().showMessage(f'시작 관리자를 멈추고, 옮겨 온 항목 {n}개를 Windows 에 돌려놓았습니다.')
+            else:
+                self.statusBar().showMessage('시작 관리자를 멈췄습니다. 로그인 때 시작 관리자가 켜는 항목은 켜지지 않습니다.')
 
-        self.run_task(core.unregister_launcher, after, '로그온 자동 실행 끄는 중…', refresh=False)
+        self.run_task(work, after, '로그온 자동 실행 끄는 중…', refresh=give_back)
 
     # ── 행 동작 ──
     def on_toggle(self):

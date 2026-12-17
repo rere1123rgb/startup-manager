@@ -1050,6 +1050,54 @@ def release(item_id: str) -> None:
     save_items([it for it in items if it.id != item_id])
 
 
+def _adopted_origins(want_enabled: bool) -> list[Entry]:
+    """옮겨 온 관리 항목(켜 둔 것만)의 원래 Windows 항목 중 지금 켜짐 상태가 want_enabled 인 것."""
+    on_items = {it.id for it in load_items() if it.enabled}
+    return [e for e in list_entries()
+            if e.adopted_by in on_items and e.source in _SOURCE_REG and e.enabled == want_enabled]
+
+
+def _set_approved_many(entries: list[Entry], enabled: bool) -> None:
+    """여러 원래 항목의 켬/끔을 한 번에. '모든 사용자' 항목은 UAC 확인 창을 한 번만 띄운다(.reg 가져오기)."""
+    elevated = []
+    for e in entries:
+        if _SOURCE_REG[e.source][0] == winreg.HKEY_LOCAL_MACHINE and not is_admin():
+            elevated.append(e)
+        else:
+            _set_approved(e.source, e.name, enabled)
+    if not elevated:
+        return
+    data = ','.join(f'{b:02x}' for b in _approved_bytes(enabled))
+    lines = ['Windows Registry Editor Version 5.00', '']
+    for e in elevated:
+        lines.append(f'[HKEY_LOCAL_MACHINE\\{APPROVED}\\{_SOURCE_REG[e.source][2]}]')
+        name = e.name.replace('\\', '\\\\').replace('"', '\\"')
+        lines += [f'"{name}"=hex:{data}', '']
+    reg = DATA_DIR / 'approved.reg'
+    reg.write_text('\r\n'.join(lines) + '\r\n', encoding='utf-16')  # regedit 형식: UTF-16 LE + BOM
+    try:
+        code = run_elevated('reg.exe', f'import "{reg}"')
+    finally:
+        reg.unlink(missing_ok=True)
+    if code != 0:
+        raise RuntimeError(f'관리자 권한 변경 실패 (코드 {code}). UAC 확인 창에서 취소했을 수 있습니다.')
+
+
+def return_to_windows() -> int:
+    """시작 관리자를 멈출 때: 옮겨 온 항목의 원래 Windows 항목을 다시 켠다. 관리 목록은 그대로 둔다
+    (다시 켜면 take_back_from_windows 로 이어받는다). 바꾼 개수 반환."""
+    entries = _adopted_origins(False)
+    _set_approved_many(entries, True)
+    return len(entries)
+
+
+def take_back_from_windows() -> int:
+    """시작 관리자를 다시 켤 때: 켜져 있는 원래 Windows 항목을 끄고 시작 관리자가 이어받는다(두 번 켜짐 방지)."""
+    entries = _adopted_origins(True)
+    _set_approved_many(entries, False)
+    return len(entries)
+
+
 # ───────────────────────── 목록에서 삭제 ─────────────────────────
 
 BACKUP_DIR = DATA_DIR / 'deleted'
@@ -1580,6 +1628,7 @@ def register_launcher() -> None:
     action.WorkingDirectory = str(APP_DIR)
     svc.GetFolder('\\').RegisterTaskDefinition(LAUNCHER_TASK, td, 6, None, None, 3)
     ensure_self_item()
+    take_back_from_windows()  # 멈출 때 Windows 에 돌려준 원래 항목이 있으면 다시 끄고 이어받음
 
 
 def ensure_self_item() -> None:
