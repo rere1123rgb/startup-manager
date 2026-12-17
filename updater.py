@@ -11,7 +11,6 @@ import os
 import ssl
 import subprocess
 import sys
-import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -40,31 +39,31 @@ def version_text(build: int = BUILD) -> str:
     return text
 
 
-def _ssl_context() -> ssl.SSLContext:
-    """Windows 인증서 저장소 + 함께 넣은 certifi 묶음. 새로 설치한 PC 는 저장소에 최상위 인증서가 없어
-    (Windows 는 브라우저 등이 쓸 때 그때그때 받는다) 파이썬 접속이 CERTIFICATE_VERIFY_FAILED 로 막히는 일이 있다."""
+def _ssl_contexts() -> list[ssl.SSLContext]:
+    """차례로 시도할 인증서 확인 방식.
+    1) truststore: Windows 가 직접 확인. 빠진 최상위 인증서를 그때그때 받아 오고, 회사 보안 프로그램이
+       넣은 인증서도 믿는다. (파이썬 기본 방식은 저장소에 이미 있는 것만 봐서 새 PC 에서 막힌다.)
+    2) 파이썬 기본 + certifi 묶음: Windows 가 인증서를 못 받아 오는 PC(자동 업데이트를 정책으로 끈
+       회사 PC, 막힌 망 등)용. 앱에 들어 있는 목록이라 Windows 상태와 상관없다."""
+    out: list[ssl.SSLContext] = []
+    try:
+        import truststore
+        out.append(truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
+    except Exception:  # noqa: BLE001
+        pass
     ctx = ssl.create_default_context()
     try:
         import certifi
         ctx.load_verify_locations(cafile=certifi.where())
     except Exception:  # noqa: BLE001
         pass
-    return ctx
+    out.append(ctx)
+    return out
 
 
-def _warm_windows_roots(url: str) -> None:
-    """Windows 자체 HTTPS(schannel)로 한 번 접속해, 빠진 최상위 인증서를 Windows 가 받아 오게 한다."""
-    curl = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32' / 'curl.exe'
-    try:
-        if curl.exists():
-            subprocess.run([str(curl), '-s', '-I', '-o', os.devnull, '--max-time', '15', url],
-                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), timeout=20)
-        else:
-            subprocess.run(['powershell', '-NoProfile', '-Command',
-                            f"try {{ Invoke-WebRequest -UseBasicParsing -Method Head -TimeoutSec 15 '{url}' | Out-Null }} catch {{}}"],
-                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), timeout=25)
-    except Exception:  # noqa: BLE001
-        pass
+def _is_cert_error(e: BaseException) -> bool:
+    return isinstance(e, ssl.SSLCertVerificationError) or isinstance(
+        getattr(e, 'reason', None), ssl.SSLCertVerificationError)
 
 
 # ───────────────────────── 판 정보 ─────────────────────────
@@ -198,15 +197,14 @@ class Updater:
 
     def _open(self, url: str, timeout: float):
         req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT, 'Cache-Control': 'no-cache'})
-        try:
-            return urllib.request.urlopen(req, timeout=timeout, context=_ssl_context())
-        except urllib.error.URLError as e:
-            if not isinstance(e.reason, ssl.SSLCertVerificationError):
-                raise
-            # Windows 가 최상위 인증서를 아직 안 받아 둔 PC: Windows 자체 접속을 한 번 하면 받아 온다. 그 뒤 다시.
-            self.note(f'인증서 확인 실패, Windows 접속으로 인증서를 받은 뒤 다시 시도: {e.reason}')
-            _warm_windows_roots(url)
-            return urllib.request.urlopen(req, timeout=timeout, context=_ssl_context())
+        ctxs = _ssl_contexts()
+        for i, ctx in enumerate(ctxs):
+            try:
+                return urllib.request.urlopen(req, timeout=timeout, context=ctx)
+            except Exception as e:  # noqa: BLE001
+                if i == len(ctxs) - 1 or not _is_cert_error(e):
+                    raise
+                self.note(f'인증서 확인 실패, 앱에 든 인증서 목록으로 다시 시도: {e}')
 
     def check(self) -> tuple[str, Manifest | None]:
         """(결과, 판 정보). 인터넷이 안 되면 FAILED. 주소·판 번호가 없으면 DISABLED."""
