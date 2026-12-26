@@ -1,34 +1,50 @@
 # 시작 관리자 (StartupManager)
 
-Windows에서 부팅·로그온 때 자동으로 켜지는 프로그램을 한 화면에서 보고 관리하는 트레이 앱입니다.
+> **화면은 한국어만 지원합니다. / This program is available in Korean only.** [English summary](#english)
 
-- 작업 스케줄러, 레지스트리 Run(사용자·모든 사용자), 시작프로그램 폴더의 항목과 실행 중 여부, 마지막 실행 결과를 한 번에 보여 줍니다.
-- 항목을 지우지 않고 켜고 끕니다(작업 관리자의 '시작 앱'과 같은 방식). 필요 없는 항목은 백업을 남기고 목록에서 삭제할 수 있습니다.
-- '시작 관리자가 켜는 항목'으로 옮긴 프로그램은 로그온 때 정한 순서·대기 시간·창 상태(보통/최소화)대로 켭니다.
-- 이미 실행 중인 프로그램은 다시 켜지 않습니다. 명령줄로 구분할 수 있어 같은 `pythonw.exe` 로 도는 스크립트도 따로 다룹니다.
-- 꺼지면 다시 켜기(항목별 확인 주기), 특정 경로(예: 네트워크·마운트 드라이브)가 사라지면 다시 켜기를 항목별로 고를 수 있습니다.
-  다시 켠 뒤 30초·1분·2분 뒤에 떴는지 확인하고, 끝까지 안 보이면 헛돌지 않게 그 항목의 감시를 멈추고 경고합니다.
-- Steam 게임(AppId)은 Steam 로그인이 끝난 뒤 하나씩 켭니다.
-- 처음 쓰는 사람을 위한 **쉬운 사용 모드**(기본 켜짐): 안내 문구, 쉬운 말로 된 실행 기록, 고른 줄에 쓸 수 있는 버튼만 보이기. 창 아래 체크로 끄면 명령줄·종료 코드 등 모든 정보를 보여 줍니다.
-- 실행 중인 프로그램에서 골라 항목을 만들 수 있습니다(아직 안 켜져 있으면 그 자리에서 실행해 보고 고르기). Steam 게임은 게임 창을 고르면 AppId 가 저절로 들어갑니다.
-- 새 판이 나오면 창 아래 [업데이트] 버튼으로 바로 바꿀 수 있습니다(자동 업데이트도 고를 수 있음). 업데이트가 끝나면 다시 켜지고, 새 판이 켜지자마자 문제가 생기면 옛 판으로 되돌립니다.
+컴퓨터를 켤 때 저절로 뜨는 프로그램을 끄거나, 원하는 프로그램이 로그인할 때 자동으로 켜지게 하는 무료 윈도우 프로그램입니다. 윈도우 10/11(64비트)에서 쓸 수 있습니다.
 
-화면은 한국어입니다. Windows 10/11 64비트용입니다.
+![시작 관리자 사용 예](docs/demo.gif)
+
+## 이럴 때 쓰세요
+
+- 컴퓨터를 켤 때마다 저절로 뜨는 프로그램을 끄고 싶을 때
+- 자동 실행 기능이 없는 프로그램을 로그인할 때 켜지게 하고 싶을 때
+- 켜는 순서, 기다릴 시간, 최소화 여부까지 정하고 싶을 때
+- 꺼진 프로그램이 다시 켜지게 하고 싶을 때
 
 ## 다운로드
 
-[Releases](../../releases) 에서 `StartupManager-*.zip` 을 받아 압축을 풀고 `StartupManager.exe` 를 실행합니다. 설치는 필요 없습니다.
+1. [최신 버전](https://github.com/rere1123rgb/startup-manager/releases/latest)에서 `StartupManager-v날짜.zip`을 받아 압축을 풉니다.
+2. `StartupManager` 폴더를 지우지 않을 곳에 둡니다. (예: 내 문서, `C:\Tools`)
+3. `StartupManager.exe`를 실행하고 **[로그온 때 자동 실행 켜기]**를 누릅니다. 이걸 켜야 로그인할 때마다 동작합니다.
 
-1. 폴더를 지우지 않을 곳에 둡니다.
-2. `StartupManager.exe` 실행 → 위쪽 **로그온 때 자동 실행 켜기**.
-3. 이제 로그온할 때 작업 표시줄 오른쪽(시계 옆)에 아이콘으로 뜨고, 시작 관리자가 켜는 항목을 켭니다.
-4. 폴더를 옮기면 위쪽에 경고와 **자동 실행 경로를 지금 위치로 고치기** 버튼이 나타납니다.
+코드 서명(유료 인증서)이 없는 개인 프로그램이라 처음 실행할 때 "Windows의 PC 보호" 창이 뜰 수 있습니다. **추가 정보 → 실행**을 누르면 됩니다.
 
-코드 서명이 없어 처음 실행할 때 Windows SmartScreen 경고가 뜰 수 있습니다(추가 정보 → 실행).
-인터넷에는 새 판 확인·받기 때만 접속합니다(GitHub 릴리즈의 `version.json` 과 zip). 통계·오류 전송은 없습니다.
-업데이트 창에서 "새 판 확인하지 않기"를 켜면 [업데이트] 버튼을 누를 때 말고는 접속하지 않습니다.
+사용 방법과 화면 사진: [블로그 글](https://you-jam.tistory.com/2)
 
-설정과 기록은 `%APPDATA%\StartupManager` 에 저장됩니다. exe 옆에 `config.json` 이 있으면 그 폴더를 씁니다(포터블 모드).
+## 자주 묻는 질문
+
+**작업 관리자의 '시작 앱'과 무엇이 다른가요?**
+작업 스케줄러, 레지스트리, 시작프로그램 폴더의 항목을 한 화면에 모아 보여 줍니다. 켜고 끄는 것 말고도 새 항목을 추가하고 켜는 순서와 방식을 정할 수 있습니다. 켜기/끄기는 작업 관리자와 같은 방식이라 서로 충돌하지 않습니다.
+
+**끈 프로그램을 되돌릴 수 있나요?**
+네. 끄기만 하고 지우지 않으므로 다시 켤 수 있습니다.
+
+**스팀 게임이나 파이썬 스크립트도 켤 수 있나요?**
+네. 스팀 게임은 게임 창을 고르면 번호가 저절로 들어가고, 스크립트는 고급 설정에서 인수와 작업 폴더를 넣습니다.
+
+**그만 쓰고 싶어요.**
+[로그온 때 자동 실행 끄기]를 누르고 [Windows에 돌려놓기]를 고른 뒤, 트레이에서 종료하고 폴더를 지우면 됩니다.
+
+**인터넷 연결이 필요한가요?**
+기본적으로 필요 없습니다. 새 버전을 확인하고 받을 때만 접속하고(끌 수 있음), PC에서 보내는 정보는 없습니다.
+
+설정과 기록은 `%APPDATA%\StartupManager`에 저장됩니다. exe 옆에 `config.json`이 있으면 그 폴더를 씁니다(포터블 모드).
+
+## English
+
+**Korean only.** A free Windows 10/11 (64-bit) tray app for managing startup programs. It lists items from Task Scheduler, the registry Run keys and the Startup folder in one window, turns them on or off without deleting them, and launches your own programs at logon with a set order, delay and window state. It can also restart a program if it closes. Download the zip from [Releases](https://github.com/rere1123rgb/startup-manager/releases/latest), unzip it and run `StartupManager.exe`.
 
 ## 소스로 실행 / 빌드
 
@@ -39,7 +55,7 @@ pip install -r requirements.txt
 python gui.py              # 창
 python gui.py --tray       # 트레이로 시작
 python launcher.py         # 로그온 때 실행되는 부분 (창 없음)
-python build.py            # build_out\ 에 exe 폴더와 zip 생성 (PyInstaller, 판 번호 = 빌드 시각)
+python build.py            # build_out\ 에 exe 폴더와 zip 생성 (PyInstaller, 버전 번호 = 빌드 시각)
 python tests\test_updater.py   # 업데이트 시험
 ```
 
@@ -51,7 +67,7 @@ python tests\test_updater.py   # 업데이트 시험
 | `gui.py` | PyQt6 트레이 GUI |
 | `launcher.py` | 소스 실행용 로그온 실행 진입점 |
 | `app.py` | exe 진입점 (`--tray`, `--launch`, `--watch`, `--update-selftest`) |
-| `updater.py` | 새 판 확인·받기(크기·SHA-256 확인)·설치 도우미(PowerShell, 백업·되돌리기) |
+| `updater.py` | 새 버전 확인·받기(크기·SHA-256 확인)·설치 도우미(PowerShell, 백업·되돌리기) |
 | `tool/pack_update.py` | 릴리즈에 zip 과 `version.json` 올리기 |
 | `tests/test_updater.py` | 업데이트 시험(가짜 exe 로 실제 덮어쓰기·되돌리기) |
 | `build.py` | PyInstaller 빌드 |
