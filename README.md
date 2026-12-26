@@ -21,7 +21,7 @@
 
 코드 서명(유료 인증서)이 없는 개인 프로그램이라 처음 실행할 때 "Windows의 PC 보호" 창이 뜰 수 있습니다. **추가 정보 → 실행**을 누르면 됩니다.
 
-사용 방법과 화면 사진: [블로그 글](https://you-jam.tistory.com/2)
+사용 방법과 화면 사진: [티스토리](https://you-jam.tistory.com/2) · [네이버 블로그](https://blog.naver.com/rererek1/224495154856)
 
 ## 자주 묻는 질문
 
