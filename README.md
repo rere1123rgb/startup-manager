@@ -11,6 +11,7 @@
 - 컴퓨터를 켤 때마다 저절로 뜨는 프로그램을 끄고 싶을 때
 - 자동 실행 기능이 없는 프로그램을 로그인할 때 켜지게 하고 싶을 때
 - 켜는 순서, 기다릴 시간, 최소화 여부까지 정하고 싶을 때
+- 평일이나 업무 시간처럼 정한 요일·시간에만 켜지게 하고 싶을 때
 - 꺼진 프로그램이 다시 켜지게 하고 싶을 때
 
 ## 다운로드
@@ -31,11 +32,17 @@
 **프로그램을 최소화된 상태로 켜지게 할 수 있나요?**
 네. [설정 바꾸기]에서 창 상태를 '최소화'로 고릅니다. 켜기 전에 기다릴 시간도 정할 수 있습니다.
 
+**평일이나 정해 둔 시간에만 켜지게 할 수 있나요?**
+네. 항목 설정의 [켜는 요일]에서 매일, 평일만, 주말만, 직접 고르기 중에 고르고, [이 시간에만]을 켜면 시간도 정할 수 있습니다. 예를 들어 업무 메신저를 평일 09:00~18:00에만 켤 수 있습니다. 미리 로그인해 두면 시작 시간에 맞춰 켜지고, 끝 시간이 돼도 켜져 있는 프로그램을 끄지는 않습니다. 공휴일은 따로 구분하지 않습니다.
+
 **꺼진 프로그램이 저절로 다시 켜지게 할 수 있나요?**
 네. 항목 설정에서 [꺼지면 다시 켜기]를 켭니다.
 
 **작업 관리자의 '시작 앱'과 무엇이 다른가요?**
 작업 스케줄러, 레지스트리, 시작프로그램 폴더의 항목을 한 화면에 모아 보여 줍니다. 켜고 끄는 것 말고도 새 항목을 추가하고 켜는 순서와 방식을 정할 수 있습니다. 켜기/끄기는 작업 관리자와 같은 방식이라 서로 충돌하지 않습니다.
+
+**새로 생긴 자동 실행 항목을 알려 주나요?**
+네. 프로그램을 설치하면서 자동 실행 항목이 새로 생기면 화면 오른쪽 아래에 알려 주고, 거기서 바로 끌 수 있습니다. 시작 관리자가 켜져 있을 때 동작하며, [⋯ 더보기]에서 끌 수 있습니다.
 
 **끈 프로그램을 되돌릴 수 있나요?**
 네. 끄기만 하고 지우지 않으므로 다시 켤 수 있습니다.
@@ -53,7 +60,7 @@
 
 ## English
 
-**Korean only.** A free Windows 10/11 (64-bit) tray app for managing startup programs. It lists items from Task Scheduler, the registry Run keys and the Startup folder in one window, turns them on or off without deleting them, and launches your own programs at logon with a set order, delay and window state. It can also restart a program if it closes. Download the zip from [Releases](https://github.com/rere1123rgb/startup-manager/releases/latest), unzip it and run `StartupManager.exe`.
+**Korean only.** A free Windows 10/11 (64-bit) tray app for managing startup programs. It lists items from Task Scheduler, the registry Run keys and the Startup folder in one window, turns them on or off without deleting them, and launches your own programs at logon with a set order, delay and window state, optionally only on chosen days and hours. It can also restart a program if it closes. Download the zip from [Releases](https://github.com/rere1123rgb/startup-manager/releases/latest), unzip it and run `StartupManager.exe`.
 
 ## 소스로 실행 / 빌드
 
