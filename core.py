@@ -616,6 +616,7 @@ class Item:
     check_path: str = ''          # 이 경로가 있어야 정상으로 봄 (예: Z:\). 프로세스는 있는데 경로가 없으면 끄고 다시 켬
     check_every: int = 0          # 꺼졌는지 확인하는 주기(초). 0이면 기본값 WATCH_INTERVAL
     days: list = field(default_factory=list)  # 켜는 요일 (0=월 … 6=일). 비우면 매일
+    hours: str = ''               # 이 시간에만 켜기 'HH:MM-HH:MM' (PC 시계 기준, 끝이 더 이르면 다음 날까지). 비우면 언제나
     wake: bool = False            # 절전에서 깨어났을 때도 (켜는 요일이고 꺼져 있으면) 켜기
     wait_net: bool = False        # 인터넷이 연결된 뒤 켜기
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
@@ -623,6 +624,24 @@ class Item:
     def runs_on(self, weekday: int) -> bool:
         """그 요일(0=월 … 6=일)에 켜는 항목인가. 시작 관리자 자신은 늘 켠다."""
         return not self.days or self.name == SELF_ITEM_NAME or weekday in self.days
+
+    def window_start(self, now: dt.datetime) -> dt.datetime | None:
+        """now 가 켜는 시간대 안이면 그 시간대가 시작한 때, 아니면 None. 요일은 시작한 날로 본다(금 22시~토 2시는 금요일)."""
+        h = parse_hours(self.hours)
+        if h is None:
+            h = (dt.time(0), dt.time(0))
+        for day in (now.date(), now.date() - dt.timedelta(days=1)):
+            start = dt.datetime.combine(day, h[0])
+            end = dt.datetime.combine(day, h[1])
+            if end <= start:
+                end += dt.timedelta(days=1)
+            if start <= now < end and self.runs_on(day.weekday()):
+                return start
+        return None
+
+    def runs_at(self, now: dt.datetime) -> bool:
+        """지금 켜도 되는 요일·시간인가. 시작 관리자 자신은 늘 켠다."""
+        return self.name == SELF_ITEM_NAME or self.window_start(now) is not None
 
     def _is_python(self) -> bool:
         return self.type == 'exe' and Path(self.path).name.lower() in PYTHON_EXES
@@ -669,6 +688,20 @@ class Item:
         if self.type == 'task':
             return f'작업 스케줄러 작업 "{self.task}" 실행'
         return f'"{self.path}" {self.args}'.strip()
+
+
+def parse_hours(text: str) -> tuple[dt.time, dt.time] | None:
+    """'09:00-18:00' → (시작, 끝). 비었거나 틀렸거나 둘이 같으면 None(언제나)."""
+    try:
+        a, b = (dt.time.fromisoformat(x) for x in str(text or '').split('-'))
+    except ValueError:
+        return None
+    return None if a == b else (a, b)
+
+
+def when_opts_text(it: Item) -> str:
+    """켜는 요일·시간을 짧게: '평일만 09:00~18:00'. 언제나면 빈 글자."""
+    return ' '.join(x for x in (days_text(it.days), it.hours.replace('-', '~') if parse_hours(it.hours) else '') if x)
 
 
 WEEKDAYS = (0, 1, 2, 3, 4)
@@ -981,8 +1014,8 @@ def list_entries() -> list[Entry]:
     for it in items:
         rec = last.get(it.id)
         opts = []
-        if days_text(it.days):
-            opts.append(days_text(it.days))
+        if when_opts_text(it):
+            opts.append(when_opts_text(it))
         if it.wake:
             opts.append('절전 뒤에도 켬')
         if it.delay:
@@ -1410,6 +1443,8 @@ def read_export(src: Path) -> list[Item]:
         it = Item(**d)
         if it.type not in ('exe', 'steam', 'task') or it.name == SELF_ITEM_NAME:
             continue
+        if not parse_hours(it.hours):
+            it.hours = ''
         for k in _PATH_FIELDS:
             setattr(it, k, getattr(it, k).replace(_HOME_TOKEN, str(Path.home())))
         items.append(it)
@@ -1637,13 +1672,13 @@ def run_all() -> None:
     record = {'started': now_text(), 'finished': '', 'items': load_last_run().get('items', {})}
     watchers: list[threading.Thread] = []
     pending: list[dict] = []  # 인터넷을 기다리는 항목. 나머지를 먼저 켜고, 감시하면서 연결되면 켠다
-    today = dt.datetime.now().weekday()  # 켜는 도중 자정이 지나도 로그온한 날 기준
+    started = dt.datetime.now()  # 켜는 도중 자정이 지나도 로그온한 날 기준
     for item in load_items():
         if not item.enabled:
             continue
-        if not item.runs_on(today):
-            log(f'{item.name}: {days_text(item.days)} 켜는 항목이라 오늘({DAY_NAMES[today]})은 건너뜀')
-            record['items'][item.id] = {'time': now_text(), 'result': '오늘은 켜는 요일이 아니라 건너뜀'}
+        if not item.runs_at(started):
+            log(f'{item.name}: {when_opts_text(item)} 켜는 항목이라 지금({DAY_NAMES[started.weekday()]} {started:%H:%M})은 건너뜀')
+            record['items'][item.id] = {'time': now_text(), 'result': '켜는 요일·시간이 아니라 건너뜀'}
             _save_last_run(record)
             continue
         if item.delay > 0:
@@ -1667,7 +1702,7 @@ def run_all() -> None:
     record['finished'] = now_text()
     _save_last_run(record)
     log(f'── 로그온 실행 끝, 감시 시작 (꺼지면 다시 켜기 항목을 항목별 주기(기본 {WATCH_INTERVAL}초)로 확인) ──')
-    watch_loop(record, pending)
+    watch_loop(record, pending, started)
     del mutex
 
 
@@ -1736,9 +1771,28 @@ class WakeWatcher:
 
 def _wake_items() -> list[Item]:
     """지금 깨어났을 때 켤 항목. 켜져 있는지 알 수 없는 항목은 겹쳐 켜질 수 있어 뺀다."""
-    today = dt.datetime.now().weekday()
+    now = dt.datetime.now()
     return [it for it in load_items() if it.enabled and it.wake and it.name != SELF_ITEM_NAME
-            and it.runs_on(today) and it.can_check()]
+            and it.runs_at(now) and it.can_check()]
+
+
+def _hours_step(seen: dict, queue: list[dict], at: dt.datetime) -> None:
+    """켜는 시간이 새로 시작된 항목을 줄 세운다(미리 로그온해 둔 PC, 며칠 켜 둔 PC, 시작 때 절전이던 PC).
+    seen: 항목 → (설정, 이미 처리한 시간대의 시작). 처음 보거나 방금 설정을 바꾼 항목은 지금 시간대를 처리한 것으로 친다."""
+    for it in load_items():
+        if not it.enabled or not parse_hours(it.hours) or it.name == SELF_ITEM_NAME or not it.can_check():
+            seen.pop(it.id, None)
+            continue
+        sig, start = (it.hours, tuple(it.days)), it.window_start(at)
+        old = seen.get(it.id)
+        if old is not None and old[0] == sig and start is not None and start != old[1]:
+            if not any(q['id'] == it.id for q in queue):
+                log(f'{it.name}: 켜는 시간({when_opts_text(it)})이 됨')
+                due = time.time() + it.delay
+                queue.append({'why': 'time', 'id': it.id, 'due': due, 'since': due})
+        elif old is not None and old[0] == sig and start is None:
+            start = old[1]
+        seen[it.id] = (sig, start)
 
 
 def _pending_step(wake: WakeWatcher, queue: list[dict], record: dict) -> None:
@@ -1757,9 +1811,10 @@ def _pending_step(wake: WakeWatcher, queue: list[dict], record: dict) -> None:
     ready = [q for q in queue if now >= q['due']]
     if not ready:
         return
-    today = dt.datetime.now().weekday()
+    clock = dt.datetime.now()
     usable = {'wake': {it.id: it for it in _wake_items()},
-              'logon': {it.id: it for it in load_items() if it.enabled and it.runs_on(today)}}
+              'logon': {it.id: it for it in load_items() if it.enabled and it.runs_at(clock)}}
+    usable['time'] = usable['logon']
     for q in ready:
         item = usable[q['why']].get(q['id'])  # 그사이 설정이 바뀌었을 수 있음
         if item is None or (item.can_check() and find_pids(item)):
@@ -1777,12 +1832,18 @@ def _item_sig(item: Item) -> str:
     return json.dumps(item.__dict__, ensure_ascii=False, sort_keys=True)
 
 
-def watch_loop(record: dict, pending: list[dict] | None = None) -> None:
+def watch_loop(record: dict, pending: list[dict] | None = None, started: dt.datetime | None = None) -> None:
     """'꺼지면 다시 켜기' 항목을 주기적으로 확인한다. 설정 파일을 매번 다시 읽으므로 GUI 에서 바꾸면 바로 반영된다."""
     state: dict[str, dict] = {}
     wake, queue = WakeWatcher(), list(pending or [])
+    seen: dict = {}
+    try:
+        _hours_step(seen, queue, started or dt.datetime.now())  # 로그온한 때 기준으로 시작
+    except Exception as e:
+        log(f'켜는 시간 확인: 예외 {e!r}')
     while True:
         try:
+            _hours_step(seen, queue, dt.datetime.now())
             _pending_step(wake, queue, record)
         except Exception as e:
             log(f'나중에 켜기: 예외 {e!r}')
@@ -1795,7 +1856,7 @@ def watch_loop(record: dict, pending: list[dict] | None = None) -> None:
         for item in items:
             st = state.setdefault(item.id, {'path_fail': 0, 'restarts': [], 'paused_until': 0.0,
                                             'last_check': 0.0, 'verify': None, 'stopped': ''})
-            if not item.runs_on(dt.datetime.now().weekday()):  # 켜는 요일이 아니면 꺼져 있어도 그대로 둔다
+            if not item.runs_at(dt.datetime.now()):  # 켜는 요일·시간이 아니면 꺼져 있어도 그대로 둔다
                 st.update(verify=None, path_fail=0)
                 continue
             sig = _item_sig(item)

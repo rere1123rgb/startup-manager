@@ -82,7 +82,7 @@ class NetTest(Base):
                 mock.patch.object(core, 'LAUNCHER_MUTEX', 'Local\\StartupManagerNetTest'), \
                 mock.patch.object(core, 'find_pids', lambda it: []), \
                 mock.patch.object(core, 'launch_item', lambda it, w=None: got.append(it.name) or '켬'), \
-                mock.patch.object(core, 'watch_loop', lambda r, p=None: handed.extend(p)), \
+                mock.patch.object(core, 'watch_loop', lambda r, p=None, s=None: handed.extend(p)), \
                 mock.patch.object(core.time, 'sleep', lambda s: None):
             core.run_all()
             self.assertEqual(got, ['다른'])
@@ -120,7 +120,7 @@ class ExportTest(Base):
         home = str(Path.home())
         I = core.Item
         src = [I(name=core.SELF_ITEM_NAME, path='a.exe'),
-               I(name='메신저', path=home + '\\App\\m.exe', args=f'"{home}\\x.ini"', days=[5, 6], wake=True, window='closed',
+               I(name='메신저', path=home + '\\App\\m.exe', args=f'"{home}\\x.ini"', days=[5, 6], hours='09:00-18:00', wake=True, window='closed',
                  wait_net=True, origin={'source': 'run_hkcu', 'name': '이 PC 에 없는 항목'}),
                I(name='게임', type='steam', appid=10), I(name='이웃', path=home + 'x\\n.exe')]
         core.save_items(src)

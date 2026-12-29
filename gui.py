@@ -6,14 +6,14 @@ import re
 import sys
 from pathlib import Path
 
-from PyQt6.QtCore import QPoint, QRect, QSize, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtCore import QPoint, QRect, QSize, Qt, QThread, QTime, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction, QBrush, QColor, QFont, QIcon, QKeySequence, QPainter, QPalette, QPixmap, QShortcut
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
     QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QLayout, QLineEdit, QMainWindow, QMenu, QMessageBox,
     QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QSystemTrayIcon,
-    QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QTabWidget, QTimeEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 import core
@@ -894,14 +894,33 @@ class ItemDialog(QDialog):
             self.days_combo.addItem(label, days)
         days_row = QHBoxLayout()
         days_row.addWidget(self.days_combo)
-        days_row.addWidget(self._help_btn('켜는 요일', (
-            '로그온한 날이 고른 요일일 때만 켭니다.\n'
+        # 켜는 시간: 요일 옆에 둬 줄을 늘리지 않는다
+        self.hours_check = QCheckBox('이 시간에만')
+        self.hours_check.setToolTip('켜면, 이 시간 안에 로그온했을 때와 이 시간이 됐을 때만 켭니다')
+        self.from_edit, self.to_edit = QTimeEdit(QTime(9, 0)), QTimeEdit(QTime(18, 0))
+        days_row.addSpacing(px(8))
+        days_row.addWidget(self.hours_check)
+        for x in (self.from_edit, self.to_edit):
+            x.setDisplayFormat('HH:mm')
+            x.setButtonSymbols(QTimeEdit.ButtonSymbols.NoButtons)
+            x.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            x.setEnabled(False)
+            self.hours_check.toggled.connect(x.setEnabled)
+        days_row.addWidget(self.from_edit)
+        days_row.addWidget(QLabel('~'))
+        days_row.addWidget(self.to_edit)
+        days_row.addWidget(self._help_btn('켜는 요일·시간', (
+            '로그온한 때가 고른 요일·시간일 때만 켭니다. (이 PC 의 시계 기준)\n'
             '  예) 메신저를 "주말만"으로 두면, 월~금에 로그온할 때는 켜지 않습니다.\n\n'
             '  · 이미 켜져 있는 프로그램을 끄지는 않습니다.\n'
             '  · 로그온할 때만 켭니다. 절전에서 깨어날 때도 켜려면 아래 "절전에서 깨어날 때도 켜기"를 켜세요.\n'
-            '  · "꺼지면 다시 켜기"도 고른 요일에만 동작합니다.\n'
-            '     PC 를 켜 둔 채 고른 요일이 되면, 그때 꺼져 있는 것으로 보고 켭니다.\n'
-            '  · 공휴일은 따로 구분하지 않습니다.')))
+            '  · "꺼지면 다시 켜기"도 고른 요일·시간에만 동작합니다.\n'
+            '     PC 를 켜 둔 채 고른 요일·시간이 되면, 그때 꺼져 있는 것으로 보고 켭니다.\n'
+            '  · 공휴일은 따로 구분하지 않습니다.\n\n'
+            '[이 시간에만]을 켜면\n'
+            '  · 미리 로그온해 뒀어도 시작 시간이 되면 켭니다.\n'
+            '  · 시간이 지나도 켜져 있는 프로그램을 끄지는 않습니다.\n'
+            '  · 22:00 ~ 02:00 처럼 적으면 다음 날 새벽까지입니다. 요일은 시작한 날로 봅니다.')))
         days_row.addStretch(1)
         self._day_boxes = [QCheckBox(n) for n in core.DAY_NAMES]
         self._day_picker = QWidget()
@@ -1468,6 +1487,11 @@ class ItemDialog(QDialog):
         self.process_edit.setText(it.process)
         self.delay_spin.setValue(int(it.delay or 0))
         self._load_days(it.days)
+        h = core.parse_hours(it.hours)
+        self.hours_check.setChecked(bool(h))
+        if h:
+            self.from_edit.setTime(QTime(h[0].hour, h[0].minute))
+            self.to_edit.setTime(QTime(h[1].hour, h[1].minute))
         self.wake_check.setChecked(bool(it.wake))
         self.net_check.setChecked(bool(it.wait_net))
         self.window_combo.setCurrentIndex(max(0, self.window_combo.findData(it.window)))
@@ -1505,7 +1529,13 @@ class ItemDialog(QDialog):
         if self.days_combo.currentData() is None and not any(b.isChecked() for b in self._day_boxes):
             return self._warn('켜는 요일을 하나 이상 골라 주세요.\n아예 켜지 않으려면 "사용"을 끄면 됩니다.',
                               self._day_boxes[0])
+        hours = ''
+        if self.hours_check.isChecked():
+            if self.from_edit.time() == self.to_edit.time():
+                return self._warn('켜는 시간의 시작과 끝을 다르게 적어 주세요.\n언제나 켜려면 "이 시간에만"을 끄면 됩니다.', self.from_edit)
+            hours = f'{self.from_edit.time().toString("HH:mm")}-{self.to_edit.time().toString("HH:mm")}'
         it = self._src or core.Item(name=name)
+        it.hours = hours
         it.name = name
         it.type = typ
         it.path = self.path_edit.text().strip().strip('"') if typ == 'exe' else ''
@@ -1536,6 +1566,9 @@ class ItemDialog(QDialog):
                               '"확인할 프로그램"이나 "창 제목"을 적어 주세요.', self.process_edit)
         if it.wake and not it.can_check():
             return self._warn('절전에서 깨어날 때도 켜려면 이미 켜져 있는지 확인할 수 있어야 합니다.\n'
+                              '"확인할 프로그램"이나 "창 제목"을 적어 주세요.', self.process_edit)
+        if it.hours and not it.can_check():
+            return self._warn('"이 시간에만"을 쓰려면 이미 켜져 있는지 확인할 수 있어야 합니다.\n'
                               '"확인할 프로그램"이나 "창 제목"을 적어 주세요.', self.process_edit)
         if it.window == 'closed':
             if it.title:
@@ -3344,8 +3377,8 @@ def apply_scale(percent: int) -> None:
         QTreeWidget::item:selected { background: #2f6fd6; color: #ffffff; }
         QHeaderView::section { background: #eceff4; padding: 5px; border: none;
                                border-right: 1px solid #d3d7de; font-weight: 600; }
-        QLineEdit, QSpinBox, QComboBox, QPlainTextEdit { border: 1px solid #c5cad3; border-radius: 4px; padding: 3px; }
-        QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled { background: #eceef2; color: #9a9a9a; border-color: #d6d9df; }
+        QLineEdit, QSpinBox, QTimeEdit, QComboBox, QPlainTextEdit { border: 1px solid #c5cad3; border-radius: 4px; padding: 3px; }
+        QLineEdit:disabled, QSpinBox:disabled, QTimeEdit:disabled, QComboBox:disabled { background: #eceef2; color: #9a9a9a; border-color: #d6d9df; }
         QTabWidget::pane { border: 1px solid #d3d7de; border-radius: 5px; background: #ffffff; }
     """ + _spin_style()))
 
