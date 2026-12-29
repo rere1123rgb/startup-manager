@@ -951,7 +951,18 @@ class ItemDialog(QDialog):
         self.net_check = QCheckBox('인터넷이 연결된 뒤 켜기')
         self.net_check.setToolTip('인터넷이 아직 안 되면 다른 항목을 먼저 켜고, 연결되면 이 항목을 켭니다.\n'
                                   '연결되지 않으면 켜지 않습니다.')
-        self.enabled_check = QCheckBox('사용 (로그온 때 켬)')
+        # 이 항목 전체의 켬/끔: 가장 중요하므로 창 맨 위에 색 있는 띠로 둔다
+        self.enabled_check = QCheckBox('로그온 때 자동 실행')
+        self.enabled_check.setToolTip('끄면 설정은 남겨 두고 로그온해도 켜지 않습니다. 목록의 [자동 실행 켜기/끄기]와 같습니다')
+        self.enabled_hint = QLabel()
+        self.enabled_bar = QFrame()
+        self.enabled_bar.setObjectName('enabledBar')
+        eb = QHBoxLayout(self.enabled_bar)
+        set_gap(eb, (10, 7, 10, 7), 10)
+        eb.addWidget(self.enabled_check)
+        eb.addWidget(self.enabled_hint)
+        eb.addStretch(1)
+        self.enabled_check.toggled.connect(self._paint_enabled)
         self.enabled_check.setChecked(True)
         self.cmd_edit = QLineEdit()  # 구분 글자 (Item.match, 명령줄) — 고급 설정
         self.cmd_edit.setPlaceholderText('예: my_script.py   (여러 개는 쉼표로: server.js, --port 3000)')
@@ -1160,7 +1171,6 @@ class ItemDialog(QDialog):
         form2.addRow('지연', delay_row)
         form2.addRow('', self.net_check)
         form2.addRow('창 상태', window_row)
-        form2.addRow('', self.enabled_check)
 
         # 내용은 스크롤 영역 안에: 낮은 화면(예: 1920x1080 150% → 1280x672)에서도 확인 버튼이 화면 밖으로 안 나감
         # 고급 설정은 오른쪽에 옆으로 펼친다(아래로 늘리면 창이 너무 길어짐)
@@ -1171,6 +1181,7 @@ class ItemDialog(QDialog):
         left = QWidget()
         bl = QVBoxLayout(left)
         bl.setContentsMargins(0, 0, 0, 0)
+        bl.addWidget(self.enabled_bar)
         bl.addLayout(form)
         bl.addWidget(self.stack)
         bl.addWidget(self.adv_toggle, 0, Qt.AlignmentFlag.AlignLeft)
@@ -1436,6 +1447,13 @@ class ItemDialog(QDialog):
         self.every_unit.setCurrentIndex(self.every_unit.findData(unit))
         self.every_unit.blockSignals(False)
 
+    def _paint_enabled(self, on: bool):
+        self.enabled_hint.setText('아래에서 정한 대로 켭니다' if on else '꺼짐 — 설정만 남겨 둡니다')
+        bg, line, fg = ('#e8f5ec', '#b7dfc3', '#1a7a37') if on else ('#fff4e0', '#f0cf94', '#8a5200')
+        style = (f'#enabledBar {{ background:{bg}; border:1px solid {line}; border-radius:6px; }}'
+                 f'#enabledBar QCheckBox {{ font-weight:600; }} #enabledBar QLabel {{ color:{fg}; }}')
+        self.enabled_bar.setStyleSheet(style)
+
     def _days_changed(self, *_):
         custom = self.days_combo.currentData() is None
         if custom and not any(b.isChecked() for b in self._day_boxes):
@@ -1527,7 +1545,7 @@ class ItemDialog(QDialog):
         if typ == 'task' and not self.task_edit.text().strip():
             return self._warn('작업 스케줄러 작업 이름을 입력해 주세요.', self.task_edit)
         if self.days_combo.currentData() is None and not any(b.isChecked() for b in self._day_boxes):
-            return self._warn('켜는 요일을 하나 이상 골라 주세요.\n아예 켜지 않으려면 "사용"을 끄면 됩니다.',
+            return self._warn('켜는 요일을 하나 이상 골라 주세요.\n아예 켜지 않으려면 맨 위 "로그온 때 자동 실행"을 끄면 됩니다.',
                               self._day_boxes[0])
         hours = ''
         if self.hours_check.isChecked():
@@ -2514,7 +2532,7 @@ class MainWindow(QMainWindow):
             self._ups[key] = [round(w * ratio) for w in self._ups[key]]
         try:
             updater.save_settings(core.DATA_DIR, self._ups)
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - save_settings 가 기록에 남긴다
             pass
         for w in (self.setup_text, self.btn_setup):  # 글꼴을 따로 정한 것
             f = w.font()

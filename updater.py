@@ -11,6 +11,7 @@ import os
 import ssl
 import subprocess
 import sys
+import time
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,7 +24,7 @@ except Exception:  # noqa: BLE001
 EXE_NAME = 'StartupManager.exe'
 NOTES = ('버그를 수정했습니다', '비정상 동작을 수정했습니다', '새로운 기능을 추가했습니다')
 # 설치 폴더에 있어도 덮어쓰기·백업·되돌리기에서 빼는 것(포터블 모드의 설정·기록)
-DATA_FILES = ('config.json', 'last_run.json', 'launcher.log', 'settings.json', '*.tmp')
+DATA_FILES = ('config.json', 'last_run.json', 'launcher.log', 'settings.json', 'settings.bak', '*.tmp')
 DATA_DIRS = ('deleted',)
 USER_AGENT = 'StartupManager-updater'
 
@@ -135,24 +136,74 @@ SETTING_DEFAULTS = {
 }
 
 
+SETTINGS_TRIES = (0, 0.05, 0.1, 0.2, 0.4)  # 백신·백업 프로그램이 파일을 잠깐 잡고 있을 때 다시 해 보는 간격(초)
+
+
+def _settings_log(data_dir: Path, text: str) -> None:
+    try:
+        with open(data_dir / 'launcher.log', 'a', encoding='utf-8') as f:
+            f.write(f'[{time.strftime("%Y-%m-%d %H:%M:%S")}] {text}\n')
+    except OSError:
+        pass
+
+
+def _read_settings(p: Path) -> dict:
+    """파일이 없으면 FileNotFoundError, 잠겨서 끝내 못 읽으면 OSError, 내용이 깨졌으면 ValueError."""
+    for i, wait in enumerate(SETTINGS_TRIES):
+        time.sleep(wait)
+        try:
+            j = json.loads(p.read_text(encoding='utf-8'))
+            if not isinstance(j, dict):
+                raise ValueError('형식이 다름')
+            return j
+        except FileNotFoundError:
+            raise
+        except OSError:
+            if i == len(SETTINGS_TRIES) - 1:
+                raise
+    raise OSError
+
+
 def load_settings(data_dir: Path) -> dict:
     s = dict(SETTING_DEFAULTS)
-    try:
-        j = json.loads((data_dir / 'settings.json').read_text(encoding='utf-8'))
-        if isinstance(j, dict):
-            for k, v in j.items():
-                if k in s and type(v) is type(s[k]):
-                    s[k] = v
-    except Exception:  # noqa: BLE001
-        pass
+    p = data_dir / 'settings.json'
+    j: dict = {}
+    for f in (p, p.with_suffix('.bak')):
+        try:
+            j = _read_settings(f)
+            break
+        except FileNotFoundError:
+            continue
+        except Exception as e:  # noqa: BLE001
+            _settings_log(data_dir, f'화면 설정을 읽지 못함 ({f.name}): {e}')
+    for k, v in j.items():
+        if k in s and type(v) is type(s[k]):
+            s[k] = v
     return s
 
 
 def save_settings(data_dir: Path, s: dict) -> None:
+    """저장한다. 파일이 잠깐 잠겨 있으면 다시 해 보고, 끝내 안 되면 기록에 남기고 예외를 낸다."""
     p = data_dir / 'settings.json'
+    text = json.dumps(s, ensure_ascii=False, indent=2)
     tmp = p.with_suffix('.tmp')
-    tmp.write_text(json.dumps(s, ensure_ascii=False, indent=2), encoding='utf-8')
-    tmp.replace(p)
+    err: OSError | None = None
+    for wait in SETTINGS_TRIES:
+        time.sleep(wait)
+        try:
+            tmp.write_text(text, encoding='utf-8')
+            tmp.replace(p)
+            err = None
+            break
+        except OSError as e:
+            err = e
+    try:  # settings.json 이 잠기거나 깨졌을 때 읽을 여벌
+        p.with_suffix('.bak').write_text(text, encoding='utf-8')
+    except OSError:
+        pass
+    if err is not None:
+        _settings_log(data_dir, f'화면 설정을 저장하지 못함: {err}')
+        raise err
 
 
 # ───────────────────────── 확인·받기·설치 ─────────────────────────
