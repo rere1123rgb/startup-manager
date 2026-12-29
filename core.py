@@ -521,6 +521,77 @@ def keep_minimized(item: 'Item', label: str, wait_seconds: int = 120, hold_secon
         log(f'{label}: 최소화함' + (f' (다시 펼쳐져 {count - 1}번 더)' if count > 1 else ''))
 
 
+_CLOSE_QUITS: set[str] = set()  # 창을 닫으면 아예 꺼지는 것으로 밝혀진 항목(이 실행기가 도는 동안 다시 닫지 않음)
+
+
+def _closable_after(hwnd: int) -> float:
+    """창이 이만큼(초) 그대로 떠 있어야 닫는다. 크기를 못 바꾸고 제목 줄도 없는 창은 로딩 화면일 수 있어 오래 본다."""
+    style = win32gui.GetWindowLong(hwnd, win32con.GWL_STYLE)
+    normal = style & win32con.WS_THICKFRAME or (style & win32con.WS_CAPTION) == win32con.WS_CAPTION
+    return 3 if normal else 15
+
+
+def close_to_tray(item: 'Item', label: str, wait_seconds: int = 120, hold_seconds: int = 20) -> str:
+    """창이 뜨기를 기다렸다 X 를 누른 것처럼 닫는다(닫으면 트레이로 가는 프로그램용). 강제로 끝내지는 않는다.
+    로딩 화면 뒤에 진짜 창이 뜨는 프로그램이 있어, 닫은 뒤 hold_seconds 동안 새로 뜨는 창도 닫는다."""
+    deadline = time.time() + wait_seconds
+    seen: dict[int, float] = {}   # 창 → 처음 본 때
+    asked: dict[int, float] = {}  # 창 → 닫아 달라고 한 때
+    closed = False
+    while time.time() < deadline:
+        pids = set(find_pids(item))
+        if asked and not pids:
+            time.sleep(2)  # 스스로 다시 켜는 중일 수 있어 한 번 더 본다
+            if not find_pids(item):
+                _CLOSE_QUITS.add(item.id)
+                log(f'{label}: 창을 닫으니 프로그램이 꺼짐 (트레이로 가지 않는 프로그램). 창 상태를 "보통"이나 "최소화"로 바꿔 주세요')
+                return 'quit'
+        now = time.time()
+        shown = visible_windows(pids)
+        seen = {h: seen.get(h, now) for h in shown}
+        for hwnd in shown:
+            if hwnd in asked or now - seen[hwnd] < _closable_after(hwnd):
+                continue
+            asked[hwnd] = now
+            if not closed:
+                deadline = max(now + hold_seconds, now + 1)
+                closed = True
+            try:
+                win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
+            except pywintypes.error as e:
+                log(f'{label}: 창을 닫지 못함 ({e.strerror}). 관리자 권한으로 도는 프로그램일 수 있음')
+                return 'failed'
+        time.sleep(0.5)
+    if not asked:
+        log(f'{label}: {wait_seconds}초 동안 닫을 창이 안 보임')
+        return 'none'
+    if any(h in asked for h in visible_windows(set(find_pids(item)))):
+        log(f'{label}: 창을 닫지 못함 (닫을지 묻는 창이 떴을 수 있음)')
+        return 'failed'
+    log(f'{label}: 창을 닫음')
+    return 'closed'
+
+
+# ───────────────────────── 인터넷 연결 ─────────────────────────
+
+NET_WAIT_MAX = 300  # 연결은 됐는데 Windows 가 '인터넷 됨'으로 보지 않는 망(회사망 등)에서는 이만큼(초)만 기다린다
+
+
+def net_state() -> int:
+    """0 끊김, 1 망에는 연결됨(인터넷은 모름), 2 인터넷 됨. Windows 에 물어볼 뿐 직접 접속하지 않는다."""
+    try:
+        import win32com.client
+        nlm = win32com.client.Dispatch('{DCB00C01-570F-4A9B-8D69-199FDBA5723B}')  # NetworkListManager
+        return 2 if nlm.IsConnectedToInternet else 1 if nlm.IsConnected else 0
+    except Exception:  # noqa: BLE001 - 알 수 없으면 막지 않는다
+        return 2
+
+
+def net_ready(waited: float) -> bool:
+    s = net_state()
+    return s == 2 or (s == 1 and waited >= NET_WAIT_MAX)
+
+
 # ───────────────────────── 설정 (관리 항목) ─────────────────────────
 
 @dataclass
@@ -535,7 +606,7 @@ class Item:
     task: str = ''                # task: 작업 스케줄러 작업 이름
     process: str = ''             # 중복 실행 확인·최소화에 쓰는 프로세스 이름 (예: MyApp.exe)
     delay: int = 0                # 이 항목을 켜기 전 기다리는 초
-    window: str = 'normal'        # normal | minimized
+    window: str = 'normal'        # normal | minimized | closed(뜬 창을 닫아 트레이로)
     enabled: bool = True
     origin: dict | None = None    # 옮겨 오기 전 출처 {'source': 'run_hkcu', 'name': 'MyApp'}
     match: str = ''               # (화면에 없음) 명령줄에 이 글자가 든 것만 같은 프로그램으로 봄. 보통 비움 → python 은 스크립트 이름 자동
@@ -544,7 +615,14 @@ class Item:
     restart: bool = False         # 꺼지면 다시 켜기 (실행기가 주기적으로 확인)
     check_path: str = ''          # 이 경로가 있어야 정상으로 봄 (예: Z:\). 프로세스는 있는데 경로가 없으면 끄고 다시 켬
     check_every: int = 0          # 꺼졌는지 확인하는 주기(초). 0이면 기본값 WATCH_INTERVAL
+    days: list = field(default_factory=list)  # 켜는 요일 (0=월 … 6=일). 비우면 매일
+    wake: bool = False            # 절전에서 깨어났을 때도 (켜는 요일이고 꺼져 있으면) 켜기
+    wait_net: bool = False        # 인터넷이 연결된 뒤 켜기
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
+
+    def runs_on(self, weekday: int) -> bool:
+        """그 요일(0=월 … 6=일)에 켜는 항목인가. 시작 관리자 자신은 늘 켠다."""
+        return not self.days or self.name == SELF_ITEM_NAME or weekday in self.days
 
     def _is_python(self) -> bool:
         return self.type == 'exe' and Path(self.path).name.lower() in PYTHON_EXES
@@ -591,6 +669,23 @@ class Item:
         if self.type == 'task':
             return f'작업 스케줄러 작업 "{self.task}" 실행'
         return f'"{self.path}" {self.args}'.strip()
+
+
+WEEKDAYS = (0, 1, 2, 3, 4)
+WEEKEND = (5, 6)
+DAY_NAMES = '월화수목금토일'
+
+
+def days_text(days) -> str:
+    """켜는 요일을 짧게: 평일만 / 주말만 / 월·수·금만. 매일이면 빈 글자."""
+    d = tuple(sorted(set(days or ())))
+    if not d or len(d) == 7:
+        return ''
+    if d == WEEKDAYS:
+        return '평일만'
+    if d == WEEKEND:
+        return '주말만'
+    return '·'.join(DAY_NAMES[i] for i in d) + '만'
 
 
 def interval_text(sec: int) -> str:
@@ -783,6 +878,8 @@ def result_text(result: str) -> str:
             return '켰음'
         if x == '켬 (최소화)':
             return '켰음 (최소화)'
+        if x == '켬 (창 닫기)':
+            return '켰음 (창 닫기)'
         if x == '이미 실행 중 (건너뜀)':
             return '이미 실행 중이라 건너뜀'
         return x
@@ -794,6 +891,8 @@ def result_text(result: str) -> str:
         if rest.startswith('이미 실행 중'):
             return '다시 켜려 했으나 이미 실행 중'
         return '꺼져 있어 다시 ' + one(rest)
+    if r.startswith(WAKE_PREFIX):
+        return '절전에서 깨어나 ' + one(r[len(WAKE_PREFIX):])
     return one(r)
 
 
@@ -882,10 +981,18 @@ def list_entries() -> list[Entry]:
     for it in items:
         rec = last.get(it.id)
         opts = []
+        if days_text(it.days):
+            opts.append(days_text(it.days))
+        if it.wake:
+            opts.append('절전 뒤에도 켬')
         if it.delay:
             opts.append(f'{it.delay}초 뒤')
         if it.window == 'minimized':
             opts.append('최소화')
+        if it.window == 'closed':
+            opts.append('창 닫기')
+        if it.wait_net:
+            opts.append('인터넷 연결 뒤')
         if it.restart:
             opts.append(f'꺼지면 다시 켬({interval_text(it.watch_interval())}마다)')
         if it.check_path and it.restart:  # 확인할 경로는 다시 켜기를 켰을 때만 쓰인다
@@ -1144,7 +1251,7 @@ def delete_entry(entry: Entry) -> str:
     """항목을 목록에서 아예 지운다. 지우기 전 내용을 DATA_DIR\\deleted 에 백업하고, 파일은 휴지통으로 보낸다.
     관리 항목이면 옮겨 오기 전 원래 항목(꺼 둔 Run 값·바로 가기)도 같이 지운다. 백업 위치 문구를 돌려준다."""
     if entry.source == 'task' and entry.name == LAUNCHER_TASK:
-        raise ValueError('시작 관리자 자신의 로그온 작업은 "로그온 때 자동 실행 끄기"로 지워 주세요.')
+        raise ValueError('시작 관리자 자신의 로그온 작업은 [시작 관리자 멈추기]로 꺼 주세요.')
     if entry.source == 'managed':
         items = load_items()
         item = next((it for it in items if it.id == entry.managed_id), None)
@@ -1214,6 +1321,135 @@ def update_item(item: Item) -> None:
     else:
         items.append(item)
     save_items(items)
+
+
+# ───────────────────────── 새로 생긴 자동 실행 찾기 ─────────────────────────
+
+KNOWN_PATH = DATA_DIR / 'known_autostart.json'  # 이미 본(알린) 자동 실행 항목
+
+
+def load_known() -> set[str] | None:
+    """이미 본 항목. 아직 기록이 없으면 None."""
+    try:
+        return set(json.loads(KNOWN_PATH.read_text(encoding='utf-8')))
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def add_known(keys) -> None:
+    keys = set(keys)
+    known = load_known()
+    if known is not None and keys <= known:
+        return
+    known = known or set()
+    tmp = KNOWN_PATH.with_suffix('.tmp')
+    tmp.write_text(json.dumps(sorted(known | keys), ensure_ascii=False, indent=1), encoding='utf-8')
+    tmp.replace(KNOWN_PATH)
+
+
+def new_autostarts(entries: list[Entry]) -> list[Entry]:
+    """처음 보는, 켜져 있는 Windows 자동 실행 항목. 로그온·부팅 때 도는 것만 본다. 맨 처음에는 지금 있는 것을 모두 본 것으로 친다."""
+    es = [e for e in entries if e.source != 'managed' and not (e.source == 'task' and (
+        e.name == LAUNCHER_TASK or not ('로그온 때' in e.opts or '부팅 때' in e.opts)))]
+    known = load_known()
+    if known is None:
+        add_known(e.key for e in es)
+        return []
+    fresh = [e for e in es if e.key not in known]
+    add_known(e.key for e in fresh if not e.enabled or e.adopted_by)  # 꺼져 있는 것은 알릴 필요 없음
+    return [e for e in fresh if e.enabled and not e.adopted_by]
+
+
+# ───────────────────────── 설정 내보내기 / 가져오기 ─────────────────────────
+
+_HOME_TOKEN = '%USERPROFILE%'
+_PATH_FIELDS = ('path', 'args', 'workdir', 'check_path')
+
+
+def export_items(dest: Path) -> int:
+    """관리 항목을 파일로 저장한다(시작 관리자 자신은 뺌). 내 사용자 폴더는 다른 PC 에서도 맞게 %USERPROFILE% 로 적는다."""
+    import re
+    home = re.compile(re.escape(str(Path.home())) + r'(?=[\\/"\s]|$)', re.IGNORECASE)
+    out = []
+    for it in load_items():
+        if it.name == SELF_ITEM_NAME:
+            continue
+        d = dict(it.__dict__)
+        for k in _PATH_FIELDS:
+            d[k] = home.sub(lambda _m: _HOME_TOKEN, d[k] or '')
+        out.append(d)
+    Path(dest).write_text(json.dumps({'app': 'StartupManager', 'format': 1, 'items': out},
+                                     ensure_ascii=False, indent=2), encoding='utf-8')
+    return len(out)
+
+
+def read_export(src: Path) -> list[Item]:
+    """내보낸 파일을 읽어 항목 목록으로(아직 저장하지 않음). 형식이 틀리면 ValueError."""
+    bad = ValueError('시작 관리자에서 내보낸 설정 파일이 아닙니다.')
+    try:
+        data = json.loads(Path(src).read_text(encoding='utf-8-sig'))
+    except (OSError, ValueError):
+        raise bad from None
+    if not isinstance(data, dict) or data.get('app') != 'StartupManager' or not isinstance(data.get('items'), list):
+        raise bad
+    default = Item(name='').__dict__
+    items = []
+    for raw in data['items']:
+        if not isinstance(raw, dict) or not isinstance(raw.get('name'), str) or not raw['name'].strip():
+            raise bad
+        d = {}
+        for k, v in raw.items():
+            if k == 'origin':
+                ok = v is None or (isinstance(v, dict) and all(isinstance(v.get(x), str) for x in ('source', 'name')))
+            elif k == 'days':
+                ok = isinstance(v, list) and all(type(x) is int and 0 <= x <= 6 for x in v)
+            else:
+                ok = k in default and type(v) is type(default[k])
+            if ok:
+                d[k] = v
+        it = Item(**d)
+        if it.type not in ('exe', 'steam', 'task') or it.name == SELF_ITEM_NAME:
+            continue
+        for k in _PATH_FIELDS:
+            setattr(it, k, getattr(it, k).replace(_HOME_TOKEN, str(Path.home())))
+        items.append(it)
+    return items
+
+
+def _same_target(a: Item, b: Item) -> bool:
+    def key(i: Item):
+        return (i.type, os.path.normcase(i.path), i.args, i.appid, i.task)
+    return key(a) == key(b)
+
+
+def split_import(items: list[Item]) -> tuple[list[Item], list[Item]]:
+    """(새로 넣을 것, 이미 있어 건너뛸 것)."""
+    have = load_items()
+    new, skip = [], []
+    for it in items:
+        dup = any(_same_target(it, h) for h in have + new)
+        (skip if dup else new).append(it)
+    return new, skip
+
+
+def import_items(new: list[Item]) -> None:
+    """항목을 뒤에 더한다. 옮겨 오기 전 원래 항목이 이 PC 에도 있으면 이어 두고(두 번 켜지지 않게 끔), 없으면 잊는다."""
+    have = load_items()
+    ids = {i.id for i in have}
+    taken = {(i.origin or {}).get('source', '') + ':' + (i.origin or {}).get('name', '') for i in have if i.origin}
+    here = {e.key for e in list_entries() if e.source in _SOURCE_REG}
+    for it in new:
+        if it.id in ids or not it.id:
+            it.id = uuid.uuid4().hex[:8]
+        ids.add(it.id)
+        key = f'{it.origin["source"]}:{it.origin["name"]}' if it.origin else ''
+        if key not in here or key in taken:
+            it.origin = None
+        else:
+            taken.add(key)
+    save_items(have + new)
+    if any(it.origin for it in new) and launcher_task_info():
+        take_back_from_windows()
 
 
 def move_item(item_id: str, offset: int) -> None:
@@ -1297,6 +1533,7 @@ def launch_item(item: Item, watchers: list[threading.Thread] | None = None) -> s
         return '이미 실행 중 (건너뜀)'
 
     minimized = item.window == 'minimized'
+    closing = item.window == 'closed' and item.id not in _CLOSE_QUITS
     result = ''
     if item.type == 'exe':
         if not Path(item.path).exists():
@@ -1346,6 +1583,12 @@ def launch_item(item: Item, watchers: list[threading.Thread] | None = None) -> s
         if watchers is not None:
             watchers.append(t)
         result += ' (최소화)'
+    if closing and proc:
+        t = threading.Thread(target=close_to_tray, args=(item, item.name), daemon=False)
+        t.start()
+        if watchers is not None:
+            watchers.append(t)
+        result += ' (창 닫기)'
     return result
 
 
@@ -1393,11 +1636,24 @@ def run_all() -> None:
     log('── 로그온 실행 시작 ──')
     record = {'started': now_text(), 'finished': '', 'items': load_last_run().get('items', {})}
     watchers: list[threading.Thread] = []
+    pending: list[dict] = []  # 인터넷을 기다리는 항목. 나머지를 먼저 켜고, 감시하면서 연결되면 켠다
+    today = dt.datetime.now().weekday()  # 켜는 도중 자정이 지나도 로그온한 날 기준
     for item in load_items():
         if not item.enabled:
             continue
+        if not item.runs_on(today):
+            log(f'{item.name}: {days_text(item.days)} 켜는 항목이라 오늘({DAY_NAMES[today]})은 건너뜀')
+            record['items'][item.id] = {'time': now_text(), 'result': '오늘은 켜는 요일이 아니라 건너뜀'}
+            _save_last_run(record)
+            continue
         if item.delay > 0:
             time.sleep(item.delay)
+        if item.wait_net and net_state() != 2:
+            log(f'{item.name}: 인터넷이 연결되면 켬')
+            pending.append({'why': 'logon', 'id': item.id, 'due': time.time(), 'since': time.time()})
+            record['items'][item.id] = {'time': now_text(), 'result': '인터넷 연결을 기다리는 중'}
+            _save_last_run(record)
+            continue
         try:
             result = launch_item(item, watchers)
         except Exception as e:  # 한 항목 실패가 나머지를 막지 않게
@@ -1411,7 +1667,7 @@ def run_all() -> None:
     record['finished'] = now_text()
     _save_last_run(record)
     log(f'── 로그온 실행 끝, 감시 시작 (꺼지면 다시 켜기 항목을 항목별 주기(기본 {WATCH_INTERVAL}초)로 확인) ──')
-    watch_loop(record)
+    watch_loop(record, pending)
     del mutex
 
 
@@ -1422,16 +1678,114 @@ RESTART_WINDOW = 600         # (초)
 RESTART_PAUSE = 1800         # 이 시간 동안 다시 켜기를 쉰다 (계속 꺼지는 프로그램 무한 재시작 방지)
 VERIFY_WAITS = (30, 60, 120)  # 다시 켠 뒤 떴는지 확인하는 간격 (초). 끝까지 안 보이면 감시를 멈춤
 STOPPED_PREFIX = '⚠ 감시 멈춤'
+WAKE_PREFIX = '절전 뒤 켬: '
+
+
+class _LASTINPUTINFO(ctypes.Structure):
+    _fields_ = [('cbSize', wt.UINT), ('dwTime', wt.DWORD)]
+
+
+class WakeWatcher:
+    """절전·최대 절전에서 깨어난 것을 Windows 알림으로 안다(창 없이).
+    업데이트 등으로 밤에 저절로 깨어난 때는 사용자가 돌아올 때(입력이 있을 때)까지 기다린다."""
+    RESUME_USER, RESUME_AUTO = 0x07, 0x12  # PBT_APMRESUMESUSPEND / PBT_APMRESUMEAUTOMATIC
+
+    def __init__(self):
+        self._resumed_at: int | None = None  # 깨어난 때의 GetTickCount
+        self._user = False
+        proto = ctypes.WINFUNCTYPE(wt.ULONG, ctypes.c_void_p, wt.ULONG, ctypes.c_void_p)
+        self._cb = proto(self._on_event)  # 살아 있는 동안 들고 있어야 한다
+
+        class Params(ctypes.Structure):
+            _fields_ = [('Callback', proto), ('Context', ctypes.c_void_p)]
+        self._params = Params(self._cb, None)
+        self._handle = ctypes.c_void_p()
+        try:
+            fn = ctypes.WinDLL('powrprof').PowerRegisterSuspendResumeNotification
+            fn.argtypes = [wt.DWORD, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+            fn.restype = wt.DWORD
+            code = fn(2, ctypes.byref(self._params), ctypes.byref(self._handle))  # DEVICE_NOTIFY_CALLBACK
+        except Exception as e:  # noqa: BLE001
+            code = repr(e)
+        self.ok = code == 0
+        if not self.ok:
+            log(f'절전 알림을 받을 수 없음 ({code}). 절전에서 깨어날 때 켜기는 동작하지 않음')
+
+    def _on_event(self, _ctx, kind, _setting):
+        if kind == self.RESUME_AUTO:
+            self._user = False
+            self._resumed_at = win32api.GetTickCount() & 0xFFFFFFFF
+        elif kind == self.RESUME_USER and self._resumed_at is not None:  # AUTO 가 늘 먼저 온다. 이미 처리했으면 무시(두 번 켜기 방지)
+            self._user = True
+        return 0
+
+    def _input_since(self, tick: int) -> bool:
+        info = _LASTINPUTINFO(ctypes.sizeof(_LASTINPUTINFO), 0)
+        if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
+            return True
+        return ((info.dwTime - tick) & 0xFFFFFFFF) < 0x80000000  # 49일마다 도는 값이라 차이로 비교
+
+    def woke(self) -> bool:
+        """깨어났고 사용자가 있으면 한 번만 True."""
+        at = self._resumed_at
+        if at is None or not (self._user or self._input_since(at)):
+            return False
+        self._resumed_at, self._user = None, False
+        return True
+
+
+def _wake_items() -> list[Item]:
+    """지금 깨어났을 때 켤 항목. 켜져 있는지 알 수 없는 항목은 겹쳐 켜질 수 있어 뺀다."""
+    today = dt.datetime.now().weekday()
+    return [it for it in load_items() if it.enabled and it.wake and it.name != SELF_ITEM_NAME
+            and it.runs_on(today) and it.can_check()]
+
+
+def _pending_step(wake: WakeWatcher, queue: list[dict], record: dict) -> None:
+    """나중에 켤 항목(절전에서 깨어남, 인터넷 대기)을 때가 되면 하나씩 켠다. 기다리는 동안 감시를 막지 않는다."""
+    now = time.time()
+    if wake.woke():
+        items = _wake_items()
+        due = now
+        queue[:] = [q for q in queue if q['why'] != 'wake']  # 인터넷을 기다리던 것은 그대로
+        for it in items:
+            due += it.delay
+            if not any(q['id'] == it.id for q in queue):
+                queue.append({'why': 'wake', 'id': it.id, 'due': due, 'since': due})
+        if items:
+            log('── 절전에서 깨어남: ' + ', '.join(it.name for it in items) + ' 확인 ──')
+    ready = [q for q in queue if now >= q['due']]
+    if not ready:
+        return
+    today = dt.datetime.now().weekday()
+    usable = {'wake': {it.id: it for it in _wake_items()},
+              'logon': {it.id: it for it in load_items() if it.enabled and it.runs_on(today)}}
+    for q in ready:
+        item = usable[q['why']].get(q['id'])  # 그사이 설정이 바뀌었을 수 있음
+        if item is None or (item.can_check() and find_pids(item)):
+            queue.remove(q)
+            continue
+        if item.wait_net and not net_ready(now - q['since']):
+            continue
+        queue.remove(q)
+        result = launch_item(item)
+        record['items'][item.id] = {'time': now_text(), 'result': (WAKE_PREFIX if q['why'] == 'wake' else '') + result}
+        return
 
 
 def _item_sig(item: Item) -> str:
     return json.dumps(item.__dict__, ensure_ascii=False, sort_keys=True)
 
 
-def watch_loop(record: dict) -> None:
+def watch_loop(record: dict, pending: list[dict] | None = None) -> None:
     """'꺼지면 다시 켜기' 항목을 주기적으로 확인한다. 설정 파일을 매번 다시 읽으므로 GUI 에서 바꾸면 바로 반영된다."""
     state: dict[str, dict] = {}
+    wake, queue = WakeWatcher(), list(pending or [])
     while True:
+        try:
+            _pending_step(wake, queue, record)
+        except Exception as e:
+            log(f'나중에 켜기: 예외 {e!r}')
         try:
             items = [it for it in load_items() if it.enabled and it.restart]
         except Exception as e:  # 설정 파일을 저장하는 순간 등
@@ -1441,6 +1795,9 @@ def watch_loop(record: dict) -> None:
         for item in items:
             st = state.setdefault(item.id, {'path_fail': 0, 'restarts': [], 'paused_until': 0.0,
                                             'last_check': 0.0, 'verify': None, 'stopped': ''})
+            if not item.runs_on(dt.datetime.now().weekday()):  # 켜는 요일이 아니면 꺼져 있어도 그대로 둔다
+                st.update(verify=None, path_fail=0)
+                continue
             sig = _item_sig(item)
             if st['stopped']:
                 if st['stopped'] == sig:
@@ -1543,6 +1900,8 @@ def _watch_one(item: Item, st: dict) -> str:
         time.sleep(3)
         reason = '경로 없음'
     else:
+        if item.wait_net and net_state() == 0:
+            return ''  # 인터넷이 끊긴 동안은 다시 켜지 않는다
         reason = '꺼져 있음'
     st['path_fail'] = 0
     now = time.time()

@@ -753,9 +753,51 @@ class ItemDialog(QDialog):
         delay_row.addWidget(self.delay_spin)
         delay_row.addWidget(QLabel('켜기 전에 기다릴 시간'))
         delay_row.addStretch(1)
+        # 켜는 요일: 흔한 셋은 목록에서, 나머지는 '직접 고르기'로 요일 단추를 펼친다
+        self.days_combo = QComboBox()
+        for label, days in (('매일', ()), ('평일만 (월~금)', core.WEEKDAYS), ('주말만 (토·일)', core.WEEKEND),
+                            ('요일 직접 고르기', None)):
+            self.days_combo.addItem(label, days)
+        days_row = QHBoxLayout()
+        days_row.addWidget(self.days_combo)
+        days_row.addWidget(self._help_btn('켜는 요일', (
+            '로그온한 날이 고른 요일일 때만 켭니다.\n'
+            '  예) 메신저를 "주말만"으로 두면, 월~금에 로그온할 때는 켜지 않습니다.\n\n'
+            '  · 이미 켜져 있는 프로그램을 끄지는 않습니다.\n'
+            '  · 로그온할 때만 켭니다. 절전에서 깨어날 때도 켜려면 아래 "절전에서 깨어날 때도 켜기"를 켜세요.\n'
+            '  · "꺼지면 다시 켜기"도 고른 요일에만 동작합니다.\n'
+            '     PC 를 켜 둔 채 고른 요일이 되면, 그때 꺼져 있는 것으로 보고 켭니다.\n'
+            '  · 공휴일은 따로 구분하지 않습니다.')))
+        days_row.addStretch(1)
+        self._day_boxes = [QCheckBox(n) for n in core.DAY_NAMES]
+        self._day_picker = QWidget()
+        dl = QHBoxLayout(self._day_picker)
+        dl.setContentsMargins(0, 0, 0, 0)
+        for b in self._day_boxes:
+            dl.addWidget(b)
+        dl.addStretch(1)
+        self.days_combo.currentIndexChanged.connect(self._days_changed)
+        self.wake_check = QCheckBox('절전에서 깨어날 때도 켜기')
+        self.wake_check.setToolTip('PC 가 절전·최대 절전에서 깨어났을 때, 켜는 요일이고 꺼져 있으면 켭니다.\n'
+                                   '직접 꺼 둔 프로그램도 깨어날 때마다 다시 켜집니다.')
         self.window_combo = QComboBox()
         self.window_combo.addItem('보통', 'normal')
         self.window_combo.addItem('최소화', 'minimized')
+        self.window_combo.addItem('창 닫기 (트레이로 보내기)', 'closed')
+        window_row = QHBoxLayout()
+        window_row.addWidget(self.window_combo)
+        window_row.addWidget(self._help_btn('창 상태', (
+            '켠 뒤 창을 어떻게 할지 정합니다.\n\n'
+            '  · 보통: 그대로 둡니다.\n'
+            '  · 최소화: 작업 표시줄로 내립니다.\n'
+            '  · 창 닫기: 창이 뜨면 X 를 누른 것처럼 닫습니다.\n'
+            '     닫아도 꺼지지 않고 트레이(시계 옆)에 남는 프로그램에 쓰세요. (예: 메신저)\n\n'
+            '닫으면 아예 꺼지는 프로그램에는 "창 닫기"를 쓰지 마세요.\n'
+            '그런 프로그램으로 확인되면 실행 기록에 남기고, 다음 로그온 전까지는 다시 닫지 않습니다.')))
+        window_row.addStretch(1)
+        self.net_check = QCheckBox('인터넷이 연결된 뒤 켜기')
+        self.net_check.setToolTip('인터넷이 아직 안 되면 다른 항목을 먼저 켜고, 연결되면 이 항목을 켭니다.\n'
+                                  '연결되지 않으면 켜지 않습니다.')
         self.enabled_check = QCheckBox('사용 (로그온 때 켬)')
         self.enabled_check.setChecked(True)
         self.cmd_edit = QLineEdit()  # 구분 글자 (Item.match, 명령줄) — 고급 설정
@@ -782,21 +824,25 @@ class ItemDialog(QDialog):
                                    '예: 카카오톡 / - Discord / 제목 없음 - 메모장')
         self.restart_check = QCheckBox('꺼지면 다시 켜기')
         self.every_spin = QSpinBox()
-        self.every_spin.setRange(60, 3600)
-        self.every_spin.setSingleStep(60)
-        self.every_spin.setSuffix(' 초')
-        self.every_spin.setValue(core.WATCH_INTERVAL)
+        self.every_unit = QComboBox()  # 분 / 초 로 바꿔 보기
+        self.every_unit.addItem('분', 60)
+        self.every_unit.addItem('초', 1)
+        self._every_shown = 60  # 지금 칸에 보이는 단위(초로 몇)
+        self._set_every(core.WATCH_INTERVAL)
+        self.every_unit.currentIndexChanged.connect(lambda *_: self._set_every(self._every_sec(), self.every_unit.currentData()))
         every_row = QHBoxLayout()
         every_row.addWidget(self.every_spin)
+        every_row.addWidget(self.every_unit)
         every_row.addWidget(QLabel('마다 확인'))
         every_row.addStretch(1)
         every_hint = QLabel('일부러 잠깐 끄는 프로그램이면 길게 두세요.\n'
                             '10분 안에 5번 넘게 꺼지면 30분 동안 쉬었다가 다시 확인합니다.')
         every_hint.setStyleSheet('color:#777;')
-        self.restart_check.toggled.connect(self.every_spin.setEnabled)
-        self.every_spin.setEnabled(False)
+        for x in (self.every_spin, self.every_unit):
+            self.restart_check.toggled.connect(x.setEnabled)
+            x.setEnabled(False)
         self.check_path_edit = QLineEdit()
-        self.check_path_edit.setPlaceholderText('예: Z:\\')
+        self.check_path_edit.setPlaceholderText('보통 비워 둠   (필요 시 작성 예시: Z:\\)')
         # 확인할 경로도 '꺼지면 다시 켜기'를 켰을 때만 쓰이므로 확인 주기처럼 함께 막는다
         self.restart_check.toggled.connect(self.check_path_edit.setEnabled)
         self.check_path_edit.setEnabled(False)
@@ -954,8 +1000,13 @@ class ItemDialog(QDialog):
         other_sep.setFrameShape(QFrame.Shape.HLine)
         other_sep.setStyleSheet('color:#d3d7de;')
         form2.addRow(other_sep)
+        form2.addRow('켜는 요일', days_row)
+        form2.addRow('', self._day_picker)
+        form2.setRowVisible(self._day_picker, False)
+        form2.addRow('', self.wake_check)
         form2.addRow('지연', delay_row)
-        form2.addRow('창 상태', self.window_combo)
+        form2.addRow('', self.net_check)
+        form2.addRow('창 상태', window_row)
         form2.addRow('', self.enabled_check)
 
         # 내용은 스크롤 영역 안에: 낮은 화면(예: 1920x1080 150% → 1280x672)에서도 확인 버튼이 화면 밖으로 안 나감
@@ -1216,6 +1267,44 @@ class ItemDialog(QDialog):
         else:
             self.process_edit.setPlaceholderText('작업이 켜는 프로그램 이름 (예: MyTool.exe)')
 
+    def _every_sec(self) -> int:
+        return self.every_spin.value() * self._every_shown
+
+    def _set_every(self, sec: int, unit: int | None = None):
+        """확인 주기를 보여 준다. unit 을 안 주면 나누어떨어질 때 분, 아니면 초. 분으로 바꾸면 가까운 분으로 맞춘다."""
+        unit = unit or (60 if sec % 60 == 0 else 1)
+        self._every_shown = unit
+        self.every_spin.setRange(60 // unit, 3600 // unit)
+        self.every_spin.setSingleStep(1 if unit == 60 else 60)
+        self.every_spin.setValue(int(sec / unit + 0.5))
+        self.every_unit.blockSignals(True)
+        self.every_unit.setCurrentIndex(self.every_unit.findData(unit))
+        self.every_unit.blockSignals(False)
+
+    def _days_changed(self, *_):
+        custom = self.days_combo.currentData() is None
+        if custom and not any(b.isChecked() for b in self._day_boxes):
+            for b in self._day_boxes:  # 매일에서 시작해 빼게 한다
+                b.setChecked(True)
+        self._form2.setRowVisible(self._day_picker, custom)
+        if custom and self.isVisible():
+            QTimer.singleShot(0, lambda: self._grow_to_fit(remember=False))
+
+    def _days_value(self) -> list[int]:
+        """고른 요일. 매일이면 빈 목록(직접 고르기에서 일곱 개를 다 골라도)."""
+        days = self.days_combo.currentData()
+        if days is None:
+            days = [i for i, b in enumerate(self._day_boxes) if b.isChecked()]
+        return [] if len(days) == 7 else list(days)
+
+    def _load_days(self, days):
+        d = tuple(sorted(set(days or ())))
+        for i, b in enumerate(self._day_boxes):
+            b.setChecked(i in d)
+        idx = next((i for i in range(self.days_combo.count()) if self.days_combo.itemData(i) is not None
+                    and tuple(self.days_combo.itemData(i)) == d), self.days_combo.count() - 1)
+        self.days_combo.setCurrentIndex(idx)
+
     def _type_changed(self):
         self._update_proc_hint()
         if hasattr(self, '_adv_form'):
@@ -1242,6 +1331,9 @@ class ItemDialog(QDialog):
         self.task_edit.setText(it.task)
         self.process_edit.setText(it.process)
         self.delay_spin.setValue(int(it.delay or 0))
+        self._load_days(it.days)
+        self.wake_check.setChecked(bool(it.wake))
+        self.net_check.setChecked(bool(it.wait_net))
         self.window_combo.setCurrentIndex(max(0, self.window_combo.findData(it.window)))
         self.enabled_check.setChecked(bool(it.enabled))
         self.match_edit.setText(it.title)
@@ -1249,7 +1341,7 @@ class ItemDialog(QDialog):
         self.cmd_edit.setText(it.match)
         self.cmd_all_check.setChecked(not it.match_any)
         self.restart_check.setChecked(bool(it.restart))
-        self.every_spin.setValue(it.watch_interval())
+        self._set_every(it.watch_interval())
         self.check_path_edit.setText(it.check_path)
 
     def _browse_path(self):
@@ -1274,6 +1366,9 @@ class ItemDialog(QDialog):
             return self._warn('Steam AppId 를 입력해 주세요. (1 이상의 숫자)', self.appid_spin)
         if typ == 'task' and not self.task_edit.text().strip():
             return self._warn('작업 스케줄러 작업 이름을 입력해 주세요.', self.task_edit)
+        if self.days_combo.currentData() is None and not any(b.isChecked() for b in self._day_boxes):
+            return self._warn('켜는 요일을 하나 이상 골라 주세요.\n아예 켜지 않으려면 "사용"을 끄면 됩니다.',
+                              self._day_boxes[0])
         it = self._src or core.Item(name=name)
         it.name = name
         it.type = typ
@@ -1284,13 +1379,16 @@ class ItemDialog(QDialog):
         it.task = self.task_edit.text().strip() if typ == 'task' else ''
         it.process = self.process_edit.text().strip()
         it.delay = self.delay_spin.value()
+        it.days = self._days_value()
+        it.wake = self.wake_check.isChecked()
+        it.wait_net = self.net_check.isChecked()
         it.window = self.window_combo.currentData()
         it.enabled = self.enabled_check.isChecked()
         it.title = self._title_value()
         it.match = self.cmd_edit.text().strip()
         it.match_any = not self.cmd_all_check.isChecked()
         it.restart = self.restart_check.isChecked()
-        every = self.every_spin.value()
+        every = self._every_sec()
         it.check_every = 0 if every == core.WATCH_INTERVAL else every
         it.check_path = self.check_path_edit.text().strip().strip('"')
         if it.restart and not it.can_check():
@@ -1300,6 +1398,17 @@ class ItemDialog(QDialog):
                                   self.appid_spin)
             return self._warn('꺼지면 다시 켜려면 살아 있는지 확인할 수 있어야 합니다.\n'
                               '"확인할 프로그램"이나 "창 제목"을 적어 주세요.', self.process_edit)
+        if it.wake and not it.can_check():
+            return self._warn('절전에서 깨어날 때도 켜려면 이미 켜져 있는지 확인할 수 있어야 합니다.\n'
+                              '"확인할 프로그램"이나 "창 제목"을 적어 주세요.', self.process_edit)
+        if it.window == 'closed':
+            if it.title:
+                return self._warn('"창 닫기"와 "창 제목"은 함께 쓸 수 없습니다.\n'
+                                  '창을 닫으면 창 제목으로는 켜져 있는지 알 수 없습니다. 고급 설정의 "창 제목"을 꺼 주세요.',
+                                  self.window_combo)
+            if not it.can_check():
+                return self._warn('창을 닫으려면 어느 프로그램의 창인지 알 수 있어야 합니다.\n'
+                                  '"확인할 프로그램"을 적어 주세요.', self.process_edit)
         self._result = it
         self.accept()
 
@@ -1309,6 +1418,109 @@ class ItemDialog(QDialog):
 
     def item(self) -> core.Item | None:
         return self._result
+
+
+# ───────────────────────── 새로 생긴 자동 실행 알림 ─────────────────────────
+
+def can_interrupt() -> bool:
+    """지금 알림 창을 띄워도 되는가. 전체 화면 게임·발표 중이거나 화면이 잠겨 있으면 False."""
+    import ctypes
+    s = ctypes.c_int(5)
+    try:
+        ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(s))
+    except Exception:  # noqa: BLE001
+        return True
+    return s.value not in (1, 2, 3, 4)
+
+
+class NewAutostartPopup(QDialog):
+    """화면 오른쪽 아래에 뜨는 알림: 새로 생긴 자동 실행 항목마다 [끄기]. 닫으면 그대로 두는 것으로 본다."""
+    MAX_ROWS = 4
+
+    def __init__(self, win: 'MainWindow', entries: list[core.Entry]):
+        super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.WindowStaysOnTopHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)  # 치던 글자를 뺏지 않게
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.setWindowTitle(APP_TITLE)
+        self.win, self.entries = win, entries
+        self._left = len(entries)
+        lay = QVBoxLayout(self)
+        head = QLabel('로그온 때 켜지는 프로그램이 새로 생겼습니다')
+        head.setStyleSheet('font-weight:600;')
+        lay.addWidget(head)
+        for e in entries[:self.MAX_ROWS]:
+            row = QHBoxLayout()
+            name = Path(e.name).stem if e.source.startswith('folder') else e.name
+            text = QVBoxLayout()
+            text.setSpacing(0)
+            for t, css in ((name, ''), (e.command, 'color:#777;')):
+                lb = ElideLabel()
+                lb.setFullText(t)
+                lb.setStyleSheet(css)
+                text.addWidget(lb)
+            row.addLayout(text, 1)
+            b = QPushButton('끄기')
+            b.setToolTip('로그온 때 켜지지 않게 합니다. 프로그램은 지워지지 않습니다'
+                         + (' (관리자 권한 확인 창이 뜹니다)' if e.needs_admin else ''))
+            b.clicked.connect(lambda _=False, e=e, b=b: self._turn_off(e, b))
+            row.addWidget(b)
+            lay.addLayout(row)
+        if len(entries) > self.MAX_ROWS:
+            lay.addWidget(QLabel(f'외 {len(entries) - self.MAX_ROWS}개'))
+        bottom = QHBoxLayout()
+        bottom.addStretch(1)
+        b_list = QPushButton('목록에서 보기')
+        b_list.clicked.connect(lambda: (self.close(), win.bring_to_front(), win.refresh(keep_key=entries[0].key)))
+        b_keep = QPushButton('그대로 두기')
+        b_keep.clicked.connect(self.close)
+        bottom.addWidget(b_list)
+        bottom.addWidget(b_keep)
+        lay.addLayout(bottom)
+        geo = current_screen_geometry()
+        self.setFixedWidth(min(420, int(geo.width() * 0.9)))
+        self.adjustSize()
+
+    def showEvent(self, ev):
+        super().showEvent(ev)
+        geo, fr = current_screen_geometry(), self.frameGeometry()
+        self.move(geo.right() - fr.width() - 12, geo.bottom() - fr.height() - 12)
+
+    def _turn_off(self, e: core.Entry, b: QPushButton):
+        b.setEnabled(False)
+
+        def work():
+            try:
+                core.set_enabled(e, False)
+                return ''
+            except Exception as err:  # noqa: BLE001
+                return str(err) or err.__class__.__name__
+
+        def after(err):
+            if err:
+                show_warning(self.win, f'"{e.name}" 을(를) 끄지 못했습니다.\n\n{err}')
+            else:
+                core.log(f'{e.name}: 새로 생긴 자동 실행을 끔')
+            try:
+                b.setEnabled(bool(err))
+                b.setText('끄기' if err else '껐음')
+                if not err:
+                    self._left -= 1
+                    if self._left <= 0:
+                        QTimer.singleShot(1200, self._close_if_alive)
+            except RuntimeError:  # 그사이 알림 창을 닫음
+                pass
+
+        self.win.run_task(work, after, f'"{e.name}" 끄는 중…', keep_key=e.key)
+
+    def _close_if_alive(self):
+        try:
+            self.close()
+        except RuntimeError:
+            pass
+
+    def closeEvent(self, ev):
+        self.win.on_news_closed(self.entries)
+        super().closeEvent(ev)
 
 
 # ───────────────────────── 업데이트 창 ─────────────────────────
@@ -1331,7 +1543,7 @@ class UpdateDialog(QDialog):
         s = win._ups
         self.chk_no_popup = QCheckBox('켤 때 업데이트 알림 띄우지 않기')
         self.chk_auto = QCheckBox('자동으로 업데이트하기')
-        self.chk_off = QCheckBox('새 판 확인하지 않기 (인터넷에 접속하지 않음)')
+        self.chk_off = QCheckBox('새 버전 확인하지 않기 (인터넷에 접속하지 않음)')
         self.chk_no_popup.setChecked(s['update_no_popup'])
         self.chk_auto.setChecked(s['update_auto'])
         self.chk_off.setChecked(s['update_check_off'])
@@ -1385,22 +1597,22 @@ class UpdateDialog(QDialog):
 
     def set_state(self, kind, m, downloading=False):
         if downloading:
-            self.title.setText('새 판을 받는 중입니다…')
-            self.detail.setText('다 받으면 프로그램이 잠깐 꺼졌다가 새 판으로 다시 켜집니다.')
+            self.title.setText('새 버전을 받는 중입니다…')
+            self.detail.setText('다 받으면 프로그램이 잠깐 꺼졌다가 새 버전으로 다시 켜집니다.')
         elif kind == updater.AVAILABLE and m:
-            self.title.setText(f'새 판이 있습니다: {updater.version_text(m.version)}')
-            self.detail.setText(f'{m.note}.\n지금 판: {updater.version_text(self.win._upd.build)}')
+            self.title.setText(f'새 버전이 있습니다: {updater.version_text(m.version)}')
+            self.detail.setText(f'{m.note}.\n지금 버전: {updater.version_text(self.win._upd.build)}')
         elif kind == updater.NONE:
-            self.title.setText('지금이 최신판입니다.')
+            self.title.setText('지금이 최신 버전입니다.')
             self.detail.setText(f'버전 {updater.version_text(self.win._upd.build)}')
         elif kind == updater.DISABLED:
-            self.title.setText('이 판은 업데이트를 확인하지 않습니다.')
-            self.detail.setText('소스로 실행 중이거나 개발용으로 만든 판입니다.')
+            self.title.setText('이 버전은 업데이트를 확인하지 않습니다.')
+            self.detail.setText('소스로 실행 중이거나 개발용으로 만든 버전입니다.')
         elif kind is None:
-            self.title.setText('새 판을 확인하는 중입니다…')
+            self.title.setText('새 버전을 확인하는 중입니다…')
             self.detail.setText('')
         else:
-            self.title.setText('새 판을 확인하지 못했습니다.')
+            self.title.setText('새 버전을 확인하지 못했습니다.')
             why = self.win._upd.last_error
             self.detail.setText('인터넷 연결을 확인한 뒤 [다시 확인]을 눌러 주세요.'
                                 + (f'\n(자세한 원인: {why})' if why else ''))
@@ -1451,6 +1663,7 @@ class MainWindow(QMainWindow):
         self.timer.timeout.connect(self._auto_refresh)
         self.timer.start()
         self._start_update_flow()
+        self._start_news_watch()
 
     # ── 트레이 ──
     @staticmethod
@@ -1553,10 +1766,10 @@ class MainWindow(QMainWindow):
         if self._upd_kind == updater.AVAILABLE:
             self.btn_update.setStyleSheet('QPushButton { background:#ffd54a; border:1px solid #d9a800; font-weight:600; }')
             m = self._upd_manifest
-            self.btn_update.setToolTip(f'새 판이 있습니다 ({updater.version_text(m.version)})' if m else '새 판이 있습니다')
+            self.btn_update.setToolTip(f'새 버전이 있습니다 ({updater.version_text(m.version)})' if m else '새 버전이 있습니다')
         else:
             self.btn_update.setStyleSheet('')
-            self.btn_update.setToolTip('눌러서 새 판을 확인합니다')
+            self.btn_update.setToolTip('눌러서 새 버전을 확인합니다')
 
     def _status(self, msg: str):
         """창이 보이면 상태 줄에, 트레이 상태면 창을 열 때 보이게 미룬다."""
@@ -1567,11 +1780,11 @@ class MainWindow(QMainWindow):
 
     def _start_update_flow(self):
         if self._launch_note == 'updated':
-            msg = f'새 판으로 업데이트했습니다. (버전 {updater.version_text(self._upd.build)})'
+            msg = f'새 버전으로 업데이트했습니다. ({updater.version_text(self._upd.build)})'
             core.log(msg)
             self._status(msg)
         elif self._launch_note == 'failed':
-            msg = '업데이트하지 못했습니다. 옛 판으로 켰습니다. 다음에 켤 때 다시 확인합니다.'
+            msg = '업데이트하지 못했습니다. 이전 버전으로 켰습니다. 다음에 켤 때 다시 확인합니다.'
             core.log(msg)
             self._status(msg)
         if not self._upd.enabled or self._ups['update_check_off']:
@@ -1599,7 +1812,7 @@ class MainWindow(QMainWindow):
             if m is not None:
                 self._upd_manifest = m
             if kind == updater.AVAILABLE:
-                self._upd.note(f'새 판 있음: {m.version} (지금 {self._upd.build})')
+                self._upd.note(f'새 버전 있음: {m.version} (지금 {self._upd.build})')
             self._paint_update_button()
             if dialog is not None:
                 dialog.set_state(self._upd_kind, self._upd_manifest)
@@ -1635,10 +1848,10 @@ class MainWindow(QMainWindow):
             if self._auto_wait <= 40:
                 QTimer.singleShot(30_000, self._try_auto_install)
             return
-        core.log(f'새 판으로 업데이트합니다 ({updater.version_text(self._upd_manifest.version)})')
+        core.log(f'새 버전으로 업데이트합니다 ({updater.version_text(self._upd_manifest.version)})')
         if self.isVisible():
             self.show_update_dialog()
-            self._notify('새 판으로 업데이트합니다', 2000)
+            self._notify('새 버전으로 업데이트합니다', 2000)
             QTimer.singleShot(2000, lambda: self.start_update(self._dlg))
         else:
             self.start_update(None)
@@ -1903,7 +2116,7 @@ class MainWindow(QMainWindow):
         self.btn_register = QPushButton('로그온 때 자동 실행 켜기')
         self.btn_register.clicked.connect(self.on_register)
         self.btn_unregister = QPushButton('시작 관리자 멈추기')
-        self.btn_unregister.setToolTip('로그인 때 시작 관리자가 켜지지 않게 합니다 (시작 관리자로 옮긴 항목도 켜지지 않음)')
+        self.btn_unregister.setToolTip('로그인 때 시작 관리자가 켜지지 않게 합니다. 옮겨 온 항목을 Windows 에 돌려놓을지 고를 수 있습니다')
         self.btn_unregister.clicked.connect(self.on_unregister)
         self.btn_refresh = QPushButton('새로 고침')
         self.btn_refresh.clicked.connect(self.on_refresh_clicked)
@@ -1913,10 +2126,19 @@ class MainWindow(QMainWindow):
         # ⋯ 더보기: 드물게 쓰거나 위험한 일(시작 관리자 멈추기 등). 쉬운 사용 모드에선 여기에만 있다
         self.btn_more = QPushButton('⋯ 더보기')
         more = QMenu(self)
-        self.act_stop = more.addAction('시작 관리자 멈추기 (로그인 때 아무것도 켜지 않음)…')
+        self.act_stop = more.addAction('시작 관리자 멈추기…')
         self.act_stop.triggered.connect(self.on_unregister)
         more.addAction('설정 폴더 열기').triggered.connect(self._open_data_dir)
         more.addAction('열 폭 원래대로').triggered.connect(self.reset_column_widths)
+        more.addSeparator()
+        more.addAction('설정 내보내기…').triggered.connect(self.on_export)
+        more.addAction('설정 가져오기…').triggered.connect(self.on_import)
+        more.addSeparator()
+        self.act_news = more.addAction('새로 생긴 자동 실행 알리기')
+        self.act_news.setToolTip('프로그램을 설치하면서 자동 실행에 추가되면 화면 오른쪽 아래에 알려 줍니다')
+        self.act_news.setCheckable(True)
+        self.act_news.setChecked(self._ups['notify_new'])
+        self.act_news.toggled.connect(self._on_news_toggled)
         more.aboutToShow.connect(lambda: self.act_stop.setEnabled(bool(getattr(self, '_launcher_registered', False))))
         self.btn_more.setMenu(more)
         # 쉬운 사용 모드에서 아직 자동 실행을 안 켰으면: 크게 강조한 안내 + 버튼 (이걸 눌러야 로그인 때 무엇이든 켜짐)
@@ -2006,7 +2228,7 @@ class MainWindow(QMainWindow):
         bar = FlowLayout(bar_w)
         self.btn_toggle = QPushButton('자동 실행 켜기/끄기')
         self.btn_adopt = QPushButton('시작 관리자가 켜도록 옮기기')
-        self.btn_adopt.setToolTip('Windows 자동 실행은 끄고, 대신 시작 관리자가 로그온 때 켭니다 (순서·지연·최소화 설정 가능)')
+        self.btn_adopt.setToolTip('Windows 자동 실행은 끄고, 대신 시작 관리자가 로그온 때 켭니다 (순서·지연·최소화·요일 설정 가능)')
         self.btn_settings = QPushButton('설정 바꾸기')
         self.btn_settings.setIcon(gear_icon())
         self.btn_up = QPushButton('위로')
@@ -2529,6 +2751,89 @@ class MainWindow(QMainWindow):
         box.setWindowTitle(title)
         return box.exec() == QMessageBox.StandardButton.Yes
 
+    # ── 새로 생긴 자동 실행 ──
+    def _start_news_watch(self):
+        self._news_popup = None
+        self._news_busy = False
+        self._news_timer = QTimer(self)
+        self._news_timer.setInterval(30_000)
+        self._news_timer.timeout.connect(self._check_news)
+        self._news_timer.start()
+
+    def _on_news_toggled(self, on: bool):
+        self._ups['notify_new'] = on
+        try:
+            updater.save_settings(core.DATA_DIR, self._ups)
+            if on:
+                core.KNOWN_PATH.unlink(missing_ok=True)  # 꺼 둔 동안 생긴 것은 알리지 않고 지금부터 본다
+        except Exception as e:  # noqa: BLE001
+            show_warning(self, f'설정을 저장하지 못했습니다.\n\n{e}')
+
+    def _check_news(self):
+        if not self._ups['notify_new'] or self._news_popup or self._news_busy or self._busy or self._modal_open():
+            return
+        self._news_busy = True
+        w = Worker(lambda: core.new_autostarts(core.list_entries()), self)
+        self._workers.add(w)
+
+        def done(result, err):
+            self._workers.discard(w)
+            w.deleteLater()
+            self._news_busy = False
+            if result and self._ups['notify_new'] and not self._modal_open() and can_interrupt():
+                self._news_popup = NewAutostartPopup(self, result)
+                self._news_popup.show()
+
+        w.finished_with.connect(done)
+        w.start()
+
+    def on_news_closed(self, entries):
+        self._news_popup = None
+        try:
+            core.add_known(e.key for e in entries)
+        except OSError as e:
+            core.log(f'새 자동 실행 기록을 저장하지 못함: {e}')
+
+    # ── 설정 내보내기 / 가져오기 ──
+    def on_export(self):
+        f, _ = QFileDialog.getSaveFileName(self, '설정 내보내기', str(Path.home() / '시작 관리자 설정.json'), '설정 파일 (*.json)')
+        if not f:
+            return
+        try:
+            n = core.export_items(Path(f))
+        except Exception as e:  # noqa: BLE001
+            show_warning(self, f'내보내지 못했습니다.\n\n{e}')
+            return
+        make_box(self, QMessageBox.Icon.Information,
+                 f'시작 관리자가 켜는 항목 {n}개를 저장했습니다.\n{f}\n\n'
+                 '다른 PC 에서 [⋯ 더보기] → [설정 가져오기…]로 이 파일을 고르면 됩니다.\n'
+                 'Windows 가 켜는 항목은 들어 있지 않습니다.').exec()
+
+    def on_import(self):
+        f, _ = QFileDialog.getOpenFileName(self, '설정 가져오기', str(Path.home()), '설정 파일 (*.json)')
+        if not f:
+            return
+        try:
+            new, skip = core.split_import(core.read_export(Path(f)))
+        except Exception as e:  # noqa: BLE001
+            show_warning(self, f'가져오지 못했습니다.\n\n{e}')
+            return
+        if not new:
+            show_warning(self, '새로 넣을 항목이 없습니다.' + (f' (이미 있는 항목 {len(skip)}개)' if skip else ''))
+            return
+        lines = []
+        for it in new[:12]:
+            missing = it.type == 'exe' and not Path(it.path).exists()
+            d = it.describe()
+            lines.append(f'· {it.name}' + (' — ⚠ 이 PC 에 파일이 없음' if missing else '') + '\n    '
+                         + (d if len(d) <= 90 else d[:87] + '…'))
+        if len(new) > 12:
+            lines.append(f'· 외 {len(new) - 12}개')
+        if not self._confirm(f'항목 {len(new)}개를 추가할까요? 로그온할 때 아래 프로그램이 켜집니다.\n\n' + '\n'.join(lines)
+                             + (f'\n\n이미 있는 항목 {len(skip)}개는 건너뜁니다.' if skip else '')):
+            return
+        self.run_task(lambda: core.import_items(new), None, '설정 가져오는 중…', keep_key=f'managed:{new[0].id}')
+
     # ── 상단 바 동작 ──
     def on_register(self):
         fixing = bool(self._launcher_registered) and not getattr(self, '_launcher_path_ok', True)
@@ -2567,7 +2872,7 @@ class MainWindow(QMainWindow):
             text = ('시작 관리자를 멈춥니다.\n\n'
                     f'다른 곳에서 옮겨 온 항목 {movable}개는 어떻게 할까요?\n\n'
                     '· Windows 에 돌려놓기: 원래 자동 실행 항목을 다시 켜서, 로그온 때 Windows 가 켭니다.\n'
-                    '   (지연·최소화 같은 설정은 쓰이지 않지만 그대로 남아, 나중에 다시 켜면 이어집니다.)\n'
+                    '   (지연·최소화·요일 같은 설정은 쓰이지 않지만 그대로 남아, 나중에 다시 켜면 이어집니다.)\n'
                     '· 켜지 않기: 로그온 때 켜지지 않습니다.\n')
             if own:
                 text += f'\n직접 만든 항목 {own}개는 돌려놓을 원래 항목이 없어 켜지지 않습니다.\n'
@@ -2615,7 +2920,7 @@ class MainWindow(QMainWindow):
         if not self._confirm(
                 f'"{e.name}" 을(를) 시작 관리자가 켜도록 옮길까요?\n\n'
                 '· 원래 Windows 자동 실행 항목은 그대로 남지만 꺼집니다.\n'
-                '· 대신 시작 관리자가 이 프로그램을 로그온 때 켭니다 (순서·지연·최소화 설정 가능).\n'
+                '· 대신 시작 관리자가 이 프로그램을 로그온 때 켭니다 (순서·지연·최소화·요일 설정 가능).\n'
                 '· 나중에 "시작 관리자에서 빼기"를 누르면 원래 항목이 다시 켜집니다.'):
             return
         self.run_task(lambda: core.adopt(e), lambda it: self.statusBar().showMessage(
@@ -2641,7 +2946,7 @@ class MainWindow(QMainWindow):
             if not self._confirm(
                     f'"{e.name}" 설정을 적용하려면 시작 관리자가 켜도록 옮겨야 합니다.\n\n'
                     '· 원래 Windows 자동 실행 항목은 그대로 남지만 꺼집니다.\n'
-                    '· 로그온 때 시작 관리자가 이 설정(최소화·지연·중복 방지)대로 켭니다.\n'
+                    '· 로그온 때 시작 관리자가 이 설정(최소화·지연·요일·중복 방지)대로 켭니다.\n'
                     '· 나중에 "시작 관리자에서 빼기"를 누르면 원래대로 돌아갑니다.'):
                 return
             self.run_task(lambda: core.adopt(e, new), lambda it: self.statusBar().showMessage(
