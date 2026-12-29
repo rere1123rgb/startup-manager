@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from PyQt6.QtCore import QPoint, QRect, QSize, Qt, QThread, QTimer, pyqtSignal
-from PyQt6.QtGui import QAction, QBrush, QColor, QFont, QIcon, QPainter, QPalette, QPixmap
+from PyQt6.QtGui import QAction, QBrush, QColor, QFont, QIcon, QKeySequence, QPainter, QPalette, QPixmap, QShortcut
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
@@ -24,6 +24,139 @@ SERVER_NAME = 'StartupManagerGuiSingleInstance'
 ROLE_ENTRY = Qt.ItemDataRole.UserRole
 ROLE_GROUP = Qt.ItemDataRole.UserRole + 1   # 묶음 머리 줄의 출처 키(예: folder_user)
 ADOPTABLE_PREFIX = ('run_', 'folder_')
+
+
+# ───────────────────────── 화면 배율 ─────────────────────────
+# 글꼴 크기와 스타일시트·여백의 px 를 함께 키운다. 코드에는 100% 기준 값을 적고, scale_tree 가 지금 배율로 바꾼다.
+
+SCALE_MIN, SCALE_MAX, SCALE_STEP = 50, 200, 10
+_scale = 1.0
+
+
+def px(n: float) -> int:
+    return round(n * _scale)
+
+
+def css(text: str) -> str:
+    """스타일시트의 px·pt 를 배율대로. 1px 테두리는 그대로 둔다."""
+    def one(m):
+        n = float(m.group(1))
+        return m.group(0) if n <= 1 else f'{round(n * _scale, 1):g}{m.group(2)}' if m.group(2) == 'pt' else f'{px(n)}px'
+    return re.sub(r'(\d+(?:\.\d+)?)(px|pt)', one, text)
+
+
+def scale_tree(root: QWidget) -> None:
+    """root 와 그 안의 스타일시트·여백을 지금 배율로 맞춘다. 100% 기준 값을 기억해 두므로 여러 번 불러도 된다."""
+    for w in [root, *root.findChildren(QWidget)]:
+        cur = w.styleSheet()
+        if not cur or w.property('sm_noscale'):
+            continue
+        base = w.property('sm_css') if cur == w.property('sm_css_set') else cur  # 그사이 코드가 바꿨으면 새 값이 기준
+        new = css(base)
+        w.setProperty('sm_css', base)
+        w.setProperty('sm_css_set', new)
+        if new != cur:
+            w.setStyleSheet(new)
+    for lay in root.findChildren(QLayout):
+        base = lay.property('sm_space')
+        if isinstance(lay, FlowLayout):
+            lay._space = px(lay._base_space)
+        elif base:
+            margins, spacing = base
+            if margins:
+                lay.setContentsMargins(*(px(v) for v in margins))
+            if spacing is not None:
+                lay.setSpacing(px(spacing))
+
+
+def set_gap(lay: QLayout, margins: tuple | None = None, spacing: int | None = None) -> None:
+    """배율을 따라갈 여백·간격(100% 기준). 정하지 않은 기본 간격은 Qt 가 글꼴에 맞춰 알아서 키운다."""
+    lay.setProperty('sm_space', (margins, spacing))
+    if margins:
+        lay.setContentsMargins(*(px(v) for v in margins))
+    if spacing is not None:
+        lay.setSpacing(px(spacing))
+
+
+class _ScaleEdit(QLineEdit):
+    """배율 숫자 칸. 누르면 전체가 골라져 바로 새 숫자를 칠 수 있고, Esc 면 되돌린다."""
+    cancelled = pyqtSignal()
+
+    def focusInEvent(self, ev):
+        super().focusInEvent(ev)
+        QTimer.singleShot(0, self.selectAll)
+
+    def keyPressEvent(self, ev):
+        if ev.key() == Qt.Key.Key_Escape:
+            self.cancelled.emit()
+        else:
+            super().keyPressEvent(ev)
+
+
+class ScaleBox(QFrame):
+    """[ − 100% + ] 화면 배율."""
+    changed = pyqtSignal(int)
+
+    def __init__(self, value: int):
+        super().__init__()
+        self.value = value
+        self.setObjectName('scaleBox')
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.setStyleSheet('#scaleBox { border:1px solid #c5cad3; border-radius:5px; background:#ffffff; }'
+                           '#scaleBox QPushButton { border:none; border-radius:4px; padding:0; background:transparent; font-weight:600; }'
+                           '#scaleBox QPushButton:hover { background:#dce7f8; }'
+                           '#scaleBox QPushButton:disabled { color:#b0b4bb; }'
+                           '#scaleBox QLineEdit { border:none; padding:0; background:transparent; }')
+        self.minus, self.plus, self.edit = QPushButton('−'), QPushButton('+'), _ScaleEdit()
+        self.edit.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.edit.setMaxLength(6)
+        self.minus.setToolTip('화면을 작게 (Ctrl + −)')
+        self.plus.setToolTip('화면을 크게 (Ctrl + +)')
+        self.edit.setToolTip(f'화면 배율. 숫자를 직접 적고 Enter ({SCALE_MIN}~{SCALE_MAX})\nCtrl + 0 을 누르면 100%')
+        lay = QHBoxLayout(self)
+        set_gap(lay, (2, 2, 2, 2), 0)
+        for w in (self.minus, self.edit, self.plus):
+            lay.addWidget(w)
+        for b in (self.minus, self.plus):
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setAutoRepeat(False)
+        self.minus.clicked.connect(lambda: self.step(-1))
+        self.plus.clicked.connect(lambda: self.step(1))
+        self.edit.editingFinished.connect(self._commit)
+        self.edit.cancelled.connect(lambda: (self.show_value(), self.edit.clearFocus()))
+        self.show_value()
+
+    def show_value(self):
+        self.edit.setText(f'{self.value}%')
+        self.minus.setEnabled(self.value > SCALE_MIN)
+        self.plus.setEnabled(self.value < SCALE_MAX)
+
+    def refit(self):
+        fm = self.fontMetrics()
+        side = fm.height() + px(6)
+        for b in (self.minus, self.plus):
+            b.setFixedSize(side, side)
+        self.edit.setFixedSize(fm.horizontalAdvance('200%') + px(14), side)
+
+    def step(self, d: int):
+        """다음 10% 눈금으로 (105 → 110 / 100)."""
+        n = SCALE_STEP
+        self.set(((self.value // n) + 1) * n if d > 0 else ((self.value - 1) // n) * n)
+
+    def set(self, value: int):
+        value = max(SCALE_MIN, min(SCALE_MAX, value))
+        if value != self.value:
+            self.value = value
+            self.changed.emit(value)
+        self.show_value()
+
+    def _commit(self):
+        m = re.match(r'\s*(\d+(?:\.\d+)?)\s*%?\s*$', self.edit.text())
+        if m:
+            self.set(round(float(m.group(1))))
+        else:
+            self.show_value()  # 숫자가 아니면 그대로
+        self.edit.clearFocus()
 
 
 # ───────────────────────── 백그라운드 작업 ─────────────────────────
@@ -351,7 +484,8 @@ class FlowLayout(QLayout):
     def __init__(self, parent=None, spacing: int = 8, align_right: bool = False):
         super().__init__(parent)
         self._items = []
-        self._space = spacing
+        self._base_space = spacing
+        self._space = px(spacing)
         self._right = align_right
         self.setContentsMargins(0, 0, 0, 0)
 
@@ -473,7 +607,7 @@ def make_box(parent, icon, text: str, yes_no: bool = False) -> QMessageBox:
     fm = box.fontMetrics()
     longest = max((fm.horizontalAdvance(line) for line in text.splitlines()), default=0)
     limit = int(current_screen_geometry().width() * 0.8)
-    want = min(longest + 140, limit)  # 140 = 아이콘·여백
+    want = min(longest + px(140), limit)  # 140 = 아이콘·여백
     grid = box.layout()
     grid.addItem(QSpacerItem(want, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding),
                  grid.rowCount(), 0, 1, grid.columnCount())
@@ -1014,7 +1148,7 @@ class ItemDialog(QDialog):
         body = QWidget()
         hl = QHBoxLayout(body)
         hl.setContentsMargins(0, 0, 0, 0)
-        hl.setSpacing(16)
+        set_gap(hl, spacing=16)
         left = QWidget()
         bl = QVBoxLayout(left)
         bl.setContentsMargins(0, 0, 0, 0)
@@ -1040,7 +1174,7 @@ class ItemDialog(QDialog):
         scroll.setWidget(body)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)  # 배율을 크게 하고 고급 설정까지 펼치면 넘칠 수 있다
         self._body = body
         lay = QVBoxLayout(self)
         lay.addWidget(scroll, 1)
@@ -1058,13 +1192,14 @@ class ItemDialog(QDialog):
             self._load(item)
         self._type_changed()
         self._set_adv_open(False)  # 고급 설정은 처음엔 접혀 있다
+        scale_tree(self)
         self._align_labels((form, adv, form2, ef, sf, tf))
         # 너비는 화면 너비의 40% 정도(최소 560), 높이는 내용만큼 — 둘 다 화면 작업 영역의 95% 를 넘지 않게
         geo = current_screen_geometry()
-        w = min(max(560, int(geo.width() * 0.40)), int(geo.width() * 0.95))
+        w = min(max(px(560), int(geo.width() * 0.40)), int(geo.width() * 0.95))
         body_h = body.heightForWidth(w - 40) if body.hasHeightForWidth() else body.sizeHint().height()
-        h = max(body_h, body.sizeHint().height()) + buttons.sizeHint().height() + 40
-        self.setMinimumWidth(min(560, int(geo.width() * 0.95)))
+        h = max(body_h, body.sizeHint().height()) + buttons.sizeHint().height() + px(40)
+        self.setMinimumWidth(min(px(560), int(geo.width() * 0.95)))
         fit_to_screen(self, 0, 0, 0, 0, want_w=w, want_h=h)
 
     def _temp_item(self, need_launch: bool = True) -> core.Item | None:
@@ -1241,6 +1376,7 @@ class ItemDialog(QDialog):
         b.setToolTip(f'{title} 설명 보기')
         side = max(20, self.fontMetrics().height() + 4)
         b.setFixedSize(side, side)
+        b.setProperty('sm_noscale', True)  # 글꼴 높이로 이미 배율이 반영됨
         b.setStyleSheet(f'QPushButton {{ color:#6b7280; border:1px solid #c5cad3; border-radius:{side // 2}px;'
                         ' padding:0; background:#f5f6f8; font-weight:600; }'
                         'QPushButton:hover { color:#2f6fd6; border-color:#2f6fd6; }')
@@ -1250,7 +1386,7 @@ class ItemDialog(QDialog):
     def _grow_to_fit(self, remember: bool = True):
         geo = current_screen_geometry()
         body = self._body
-        need = (body.heightForWidth(self.width() - 60) if body.hasHeightForWidth() else body.sizeHint().height()) + 90
+        need = (body.heightForWidth(self.width() - 60) if body.hasHeightForWidth() else body.sizeHint().height()) + px(90)
         h = min(max(self.height(), need), int(geo.height() * 0.95))
         if h > self.height():
             if remember and not getattr(self, '_h_before_adv', None):
@@ -1476,8 +1612,9 @@ class NewAutostartPopup(QDialog):
         bottom.addWidget(b_list)
         bottom.addWidget(b_keep)
         lay.addLayout(bottom)
+        scale_tree(self)
         geo = current_screen_geometry()
-        self.setFixedWidth(min(420, int(geo.width() * 0.9)))
+        self.setFixedWidth(min(px(420), int(geo.width() * 0.9)))
         self.adjustSize()
 
     def showEvent(self, ev):
@@ -1578,7 +1715,8 @@ class UpdateDialog(QDialog):
         self._sync_checks()
         self.set_state(win._upd_kind, win._upd_manifest)
         geo = current_screen_geometry()
-        w = min(max(520, int(geo.width() * 0.32)), int(geo.width() * 0.95))
+        scale_tree(self)
+        w = min(max(px(520), int(geo.width() * 0.32)), int(geo.width() * 0.95))
         fit_to_screen(self, 0, 0, 0, 0, want_w=w, want_h=self.layout().totalHeightForWidth(w) + 20)
 
     def _save(self, key, value):
@@ -2048,6 +2186,7 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, ev):
         super().resizeEvent(ev)
+        self._sync_guide()
         # 창 크기가 바뀌면 열 폭도 다시(내용 기준) — 가로 스크롤 막대가 생기지 않게
         QTimer.singleShot(0, self.autosize_columns)
 
@@ -2090,8 +2229,7 @@ class MainWindow(QMainWindow):
         central = QWidget()
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
-        root.setContentsMargins(14, 12, 14, 8)
-        root.setSpacing(10)
+        set_gap(root, (14, 12, 14, 8), 10)
 
         # 상단 바
         top = QHBoxLayout()
@@ -2104,7 +2242,7 @@ class MainWindow(QMainWindow):
         self.warn_box = QWidget()
         wl = QVBoxLayout(self.warn_box)
         wl.setContentsMargins(0, 0, 0, 0)
-        wl.setSpacing(2)
+        set_gap(wl, spacing=2)
         self.warn_label = QLabel('⚠ 로그온 때 켜지는 시작 관리자가 지금 이 시작 관리자와 다른 폴더에 있습니다')
         self.warn_label.setWordWrap(True)
         self.warn_label.setStyleSheet('font-weight:600; color:#a04800;')
@@ -2146,7 +2284,7 @@ class MainWindow(QMainWindow):
         self.setup_banner.setStyleSheet('QFrame#setup { background:#fff4c2; border:2px solid #e0a800; border-radius:8px; }')
         self.setup_banner.setObjectName('setup')
         sb = QHBoxLayout(self.setup_banner)
-        sb.setContentsMargins(14, 10, 14, 10)
+        set_gap(sb, (14, 10, 14, 10))
         sb_text = QLabel('⚠ 아직 준비가 끝나지 않았습니다.\n'
                          '오른쪽 버튼을 눌러야 로그인할 때 시작 관리자가 켜지고, 시작 관리자가 켜는 항목들도 켜집니다.')
         sb_text.setWordWrap(True)
@@ -2154,6 +2292,7 @@ class MainWindow(QMainWindow):
         f.setPointSizeF(f.pointSizeF() * 1.15)
         f.setBold(True)
         sb_text.setFont(f)
+        self.setup_text = sb_text
         sb_text.setStyleSheet('color:#6b4a00; background:transparent; border:none;')
         self.btn_setup = QPushButton('로그온 때 자동 실행 켜기')
         bf = self.btn_setup.font()
@@ -2201,8 +2340,6 @@ class MainWindow(QMainWindow):
         self.tree.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.tree.setUniformRowHeights(True)
-        _ih = max(9, int(self.tree.fontMetrics().height() * 0.62))  # 톱니 아이콘: 글자보다 조금 작게
-        self.tree.setIconSize(QSize(_ih, _ih))
         self.tree.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self.on_context_menu)
@@ -2255,8 +2392,6 @@ class MainWindow(QMainWindow):
         self.btn_up.setToolTip('위로 (먼저 켬) — 끌어다 놓아도 됩니다')
         self.btn_down.setText('▼')
         self.btn_down.setToolTip('아래로 (나중에 켬) — 끌어다 놓아도 됩니다')
-        for b in (self.btn_up, self.btn_down):
-            b.setFixedWidth(b.sizeHint().height() + 8)
         self.btn_new.setText('+ 새 관리 항목…')
         self.btn_new.setToolTip('로그인할 때 켤 프로그램을 새로 추가합니다')
         self.btn_new.setStyleSheet('QPushButton { background:#2f6fd6; color:white; border:1px solid #2a63c0;'
@@ -2269,7 +2404,7 @@ class MainWindow(QMainWindow):
         upper = QWidget()
         ul = QVBoxLayout(upper)
         ul.setContentsMargins(0, 0, 0, 0)
-        ul.setSpacing(8)
+        set_gap(ul, spacing=8)
         ul.addWidget(self.tree, 1)
         ul.addWidget(bar_w)
 
@@ -2277,13 +2412,10 @@ class MainWindow(QMainWindow):
         self.tabs = QTabWidget()
         log_page = QWidget()
         ll = QVBoxLayout(log_page)
-        ll.setContentsMargins(6, 6, 6, 6)
+        set_gap(ll, (6, 6, 6, 6))
         self.log_view = QPlainTextEdit()
         self.log_view.setReadOnly(True)
         self.log_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-        mono = QFont('Consolas', 9)
-        mono.setStyleHint(QFont.StyleHint.Monospace)
-        self.log_view.setFont(mono)
         ll.addWidget(self.log_view)
         self.tabs.addTab(log_page, '실행 기록')
         self.log_view.setMinimumHeight(40)
@@ -2318,8 +2450,49 @@ class MainWindow(QMainWindow):
         self.easy_check.setChecked(self._easy)
         self.easy_check.toggled.connect(self.set_easy_mode)
         self.statusBar().insertPermanentWidget(0, self.easy_check)
+        self.scale_box = ScaleBox(self._ups['ui_scale'])
+        self.scale_box.changed.connect(self.set_scale)
+        self.statusBar().insertPermanentWidget(0, self.scale_box)
+        for keys, fn in ((('Ctrl++', 'Ctrl+='), lambda: self.scale_box.step(1)), (('Ctrl+-',), lambda: self.scale_box.step(-1)),
+                         (('Ctrl+0',), lambda: self.scale_box.set(100))):
+            for k in keys:
+                QShortcut(QKeySequence(k), self, activated=fn)
+        self._fit_scale()
         self._apply_easy()
         self.update_buttons()
+
+    # ── 화면 배율 ──
+    def _fit_scale(self):
+        """글꼴 크기에 맞춰 정하는 것들을 지금 배율로."""
+        scale_tree(self)
+        self.scale_box.refit()
+        self.tree.setIndentation(px(14))
+        ih = max(9, int(self.tree.fontMetrics().height() * 0.62))  # 톱니 아이콘: 글자보다 조금 작게
+        self.tree.setIconSize(QSize(ih, ih))
+        for b in (self.btn_up, self.btn_down):
+            b.setFixedWidth(b.sizeHint().height() + px(8))
+
+    def set_scale(self, percent: int):
+        old = _scale
+        apply_scale(percent)
+        ratio = _scale / old
+        self._ups['ui_scale'] = percent
+        for key in ('col_widths', 'col_widths_easy'):  # 직접 바꾼 열 폭도 같은 비율로
+            self._ups[key] = [round(w * ratio) for w in self._ups[key]]
+        try:
+            updater.save_settings(core.DATA_DIR, self._ups)
+        except Exception:  # noqa: BLE001
+            pass
+        for w in (self.setup_text, self.btn_setup):  # 글꼴을 따로 정한 것
+            f = w.font()
+            f.setPointSizeF(f.pointSizeF() * ratio)
+            w.setFont(f)
+        self._fit_scale()
+        self._apply_easy()
+        if self._entries:
+            e = self.selected_entry()
+            self._populate(self._entries, e.key if e else None)
+        QTimer.singleShot(0, self.autosize_columns)
 
     # ── 쉬운 사용 모드 ──
     def set_easy_mode(self, on: bool):
@@ -2335,13 +2508,18 @@ class MainWindow(QMainWindow):
         if self._entries:
             self._populate(self._entries)
 
+    def _sync_guide(self):
+        """안내 문구는 쉬운 사용 모드에서, 목록이 들어갈 자리가 남을 때만 보인다(작은 화면에서 배율을 크게 한 경우 숨김)."""
+        self.guide_label.setVisible(self._easy and self.height() >= px(420))
+
     def _apply_easy(self):
-        self.guide_label.setVisible(self._easy)
+        self._sync_guide()
         self.tree.setColumnHidden(5, self._easy)  # 명령 열 (없으면 남는 폭은 이름·설정이 나눔 — autosize_columns)
         if self._easy:
             self.log_view.setFont(QApplication.font())
         else:
-            mono = QFont('Consolas', 9)
+            mono = QFont('Consolas')
+            mono.setPointSizeF(9 * _scale)
             mono.setStyleHint(QFont.StyleHint.Monospace)
             self.log_view.setFont(mono)
         self.btn_folder.setVisible(not self._easy)
@@ -3117,14 +3295,21 @@ class MainWindow(QMainWindow):
 def apply_style(app: QApplication):
     from PyQt6.QtWidgets import QProxyStyle, QStyle
 
+    PM = QStyle.PixelMetric
+    SCALED_METRICS = {PM.PM_IndicatorWidth, PM.PM_IndicatorHeight, PM.PM_CheckBoxLabelSpacing, PM.PM_ButtonIconSize,
+                      PM.PM_SmallIconSize, PM.PM_ScrollBarExtent, PM.PM_MessageBoxIconSize}
+
     class _Style(QProxyStyle):
         def styleHint(self, hint, option=None, widget=None, returnData=None):
             if hint == QStyle.StyleHint.SH_ToolTip_WakeUpDelay:
                 return 300  # 툴팁이 빨리 뜨게(기본 약 0.7초)
             return super().styleHint(hint, option, widget, returnData)
 
+        def pixelMetric(self, metric, option=None, widget=None):
+            v = super().pixelMetric(metric, option, widget)
+            return px(v) if metric in SCALED_METRICS else v
+
     app.setStyle(_Style('Fusion'))
-    app.setFont(QFont('Malgun Gothic', 9))
     pal = QPalette()
     pal.setColor(QPalette.ColorRole.Window, QColor('#f5f6f8'))
     pal.setColor(QPalette.ColorRole.WindowText, QColor('#222222'))
@@ -3138,7 +3323,18 @@ def apply_style(app: QApplication):
     pal.setColor(QPalette.ColorRole.ToolTipBase, QColor('#ffffe8'))
     pal.setColor(QPalette.ColorRole.ToolTipText, QColor('#222222'))
     app.setPalette(pal)
-    app.setStyleSheet("""
+    apply_scale(updater.load_settings(core.DATA_DIR)['ui_scale'])
+
+
+def apply_scale(percent: int) -> None:
+    """프로그램 전체의 글꼴과 공통 스타일을 이 배율로. 이미 만든 창은 scale_tree 로 따로 맞춘다."""
+    global _scale
+    _scale = max(SCALE_MIN, min(SCALE_MAX, percent)) / 100
+    app = QApplication.instance()
+    font = QFont('Malgun Gothic')
+    font.setPointSizeF(9 * _scale)
+    app.setFont(font)
+    app.setStyleSheet(css("""
         QPushButton { padding: 5px 12px; border: 1px solid #c5cad3; border-radius: 5px; background: #ffffff; }
         QPushButton:hover { background: #eef3fb; }
         QPushButton:disabled { color: #a8a8a8; background: #f1f2f4; }
@@ -3151,7 +3347,7 @@ def apply_style(app: QApplication):
         QLineEdit, QSpinBox, QComboBox, QPlainTextEdit { border: 1px solid #c5cad3; border-radius: 4px; padding: 3px; }
         QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled { background: #eceef2; color: #9a9a9a; border-color: #d6d9df; }
         QTabWidget::pane { border: 1px solid #d3d7de; border-radius: 5px; background: #ffffff; }
-    """ + _spin_style())
+    """ + _spin_style()))
 
 
 def _spin_style() -> str:
