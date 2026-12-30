@@ -53,6 +53,20 @@ def check_zip(z: Path, stamp: int) -> None:
             print('  (참고) 실행 파일에서 판 번호 글자를 찾지 못했습니다(압축돼 있을 수 있음). --update-selftest 로 확인하세요.')
 
 
+def defender_scan(z: Path) -> None:
+    """Windows Defender 가 이 zip 을 악성으로 보면 멈춘다(지우지 않고 검사만). 검사를 못 해도 멈춘다."""
+    base = Path(os.environ.get('ProgramData', r'C:\ProgramData')) / 'Microsoft/Windows Defender/Platform'
+    found = sorted(base.glob('*/MpCmdRun.exe'), key=lambda p: p.stat().st_mtime)
+    exe = found[-1] if found else Path(os.environ.get('ProgramFiles', r'C:\Program Files')) / 'Windows Defender/MpCmdRun.exe'
+    if not exe.exists():
+        sys.exit('MpCmdRun.exe 가 없어 백신 검사를 못 했습니다.')
+    r = subprocess.run([str(exe), '-Scan', '-ScanType', '3', '-File', str(z), '-DisableRemediation'],
+                       capture_output=True, encoding='utf-8', errors='replace')
+    if r.returncode != 0:
+        sys.exit(f'백신 검사를 통과하지 못했습니다(코드 {r.returncode}). 올리지 않습니다.\n{r.stdout}{r.stderr}')
+    print('  Windows Defender 검사 통과')
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument('--zip', required=True)
@@ -71,6 +85,7 @@ def main() -> None:
         sys.exit('build-stamp.txt 가 없습니다. build.py 로 다시 빌드하세요.')
     stamp = int(stamp_file.read_text(encoding='utf-8').strip())
     check_zip(src, stamp)
+    defender_scan(src)
 
     out = src.parent / 'release'
     out.mkdir(exist_ok=True)

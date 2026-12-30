@@ -40,9 +40,22 @@ UPDATE_URL = os.environ.get('SM_UPDATE_URL',
 info = HERE / '_build_info.py'
 info.write_text(f'BUILD = {STAMP}\nUPDATE_URL = {UPDATE_URL!r}\n', encoding='utf-8')
 
+# 실행 파일 속성(버전·제품 이름). 비어 있으면 정체 모를 파일로 보여 백신 오진을 부르기 쉽다.
+_v = (STAMP // 10**8, STAMP // 10**6 % 100, STAMP // 10**4 % 100, STAMP % 10**4)
+_vs = '.'.join(map(str, _v))
+_props = {'CompanyName': 'rere1123rgb', 'FileDescription': '시작 관리자', 'FileVersion': _vs,
+          'InternalName': 'StartupManager', 'OriginalFilename': 'StartupManager.exe',
+          'ProductName': '시작 관리자 (StartupManager)', 'ProductVersion': _vs}
+ver = WORK / 'version_info.txt'
+ver.write_text(
+    f'VSVersionInfo(ffi=FixedFileInfo(filevers={_v}, prodvers={_v}, mask=0x3f, flags=0, OS=0x40004, fileType=1),\n'
+    "  kids=[StringFileInfo([StringTable('041204B0', ["
+    + ', '.join(f'StringStruct({k!r}, {v!r})' for k, v in _props.items())
+    + "])]), VarFileInfo([VarStruct('Translation', [0x0412, 1200])])])\n", encoding='utf-8')
+
 cmd = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--windowed', '--onedir',
        '--disable-windowed-traceback',  # 죽으면 오류 창 없이 바로 끝나야 업데이트 되돌리기가 동작한다
-       '--name', 'StartupManager', '--icon', str(ico),
+       '--name', 'StartupManager', '--icon', str(ico), '--version-file', str(ver),
        '--distpath', str(WORK / 'dist'), '--workpath', str(WORK / 'build'), '--specpath', str(WORK),
        '--hidden-import', 'win32com.shell.shell', '--hidden-import', 'win32timezone', '--hidden-import', 'truststore',
        '--exclude-module', 'torch', '--exclude-module', 'numpy', '--exclude-module', 'tkinter',
