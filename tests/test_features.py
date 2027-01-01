@@ -105,8 +105,8 @@ class NewsTest(Base):
             return core.Entry(key=f'{src}:{name}', source=src, name=name, command='', enabled=on, running=None, **k)
         base = [E('옛것'), E('꺼짐', on=False), E('x', 'managed')]
         self.assertEqual(core.new_autostarts(base), [])  # 처음엔 모두 본 것으로
-        now = base + [E('새것'), E('새꺼짐', on=False), E('작업', 'task', opts='로그온 때'), E('매일작업', 'task', opts='매일'),
-                      E(core.LAUNCHER_TASK, 'task', opts='로그온 때'), E('옮김', adopted_by='z')]
+        now = base + [E('새것'), E('새꺼짐', on=False), E('작업', 'task', opts='로그인할 때'), E('매일작업', 'task', opts='매일'),
+                      E(core.LAUNCHER_TASK, 'task', opts='로그인할 때'), E('옮김', adopted_by='z')]
         self.assertEqual([e.name for e in core.new_autostarts(now)], ['새것', '작업'])
         self.assertEqual(len(core.new_autostarts(now)), 2)  # 답하기 전에는 계속
         core.add_known(e.key for e in core.new_autostarts(now))

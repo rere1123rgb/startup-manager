@@ -515,7 +515,7 @@ def keep_minimized(item: 'Item', label: str, wait_seconds: int = 120, hold_secon
     if first_done is None:
         log(f'{label}: {wait_seconds}초 동안 창이 안 보여 최소화 못 함')
     elif gave_up:
-        log(f'{label}: 최소화해도 프로그램이 스스로 계속 다시 펼쳐서 ({count - 1}번) 그만둠 '
+        log(f'{label}: 최소화해도 프로그램이 스스로 계속 다시 펼쳐서 ({count - 1}번) 중단 '
             f'— 이 항목은 창 상태를 "보통"으로 두는 게 맞을 수 있음')
     else:
         log(f'{label}: 최소화함' + (f' (다시 펼쳐져 {count - 1}번 더)' if count > 1 else ''))
@@ -908,11 +908,11 @@ def result_text(result: str) -> str:
 
     def one(x: str) -> str:
         if x == '켬':
-            return '켰음'
+            return '실행됨'
         if x == '켬 (최소화)':
-            return '켰음 (최소화)'
+            return '실행됨 (최소화)'
         if x == '켬 (창 닫기)':
-            return '켰음 (창 닫기)'
+            return '실행됨 (창 닫기)'
         if x == '이미 실행 중 (건너뜀)':
             return '이미 실행 중이라 건너뜀'
         return x
@@ -946,8 +946,8 @@ def _task_entries(table) -> list[Entry]:
         for action in definition.Actions:
             if action.Type == 0:  # 실행 동작
                 actions.append(f'{action.Path} {action.Arguments or ""}'.strip())
-        trig_names = {1: '한 번', 2: '매일', 3: '매주', 4: '매월', 5: '매월', 6: '유휴 때', 7: '등록 때',
-                      8: '부팅 때', 9: '로그온 때', 11: '잠금·연결 때'}
+        trig_names = {1: '한 번', 2: '매일', 3: '매주', 4: '매월', 5: '매월', 6: '유휴 상태일 때', 7: '등록할 때',
+                      8: '부팅할 때', 9: '로그인할 때', 11: '잠금·연결할 때'}
         triggers = []
         for t in definition.Triggers:  # 같은 종류가 여럿이면 한 번만
             label = trig_names.get(t.Type, '기타 조건')
@@ -994,7 +994,7 @@ def item_settings_text(it: 'Item') -> str:
         mt = it.match_text()
         if mt:
             many = len([m for m in mt.split(',') if m.strip()]) > 1
-            lines.append(f'구분 글자: {mt}' + ('' if it.match else ' (자동)')
+            lines.append(f'구분 키워드: {mt}' + ('' if it.match else ' (자동)')
                          + ((' (하나라도)' if it.match_any else ' (모두)') if many else ''))
     if (it.title or '').strip():
         lines.append(f'창 제목: {it.title.strip()}')
@@ -1284,7 +1284,7 @@ def delete_entry(entry: Entry) -> str:
     """항목을 목록에서 아예 지운다. 지우기 전 내용을 DATA_DIR\\deleted 에 백업하고, 파일은 휴지통으로 보낸다.
     관리 항목이면 옮겨 오기 전 원래 항목(꺼 둔 Run 값·바로 가기)도 같이 지운다. 백업 위치 문구를 돌려준다."""
     if entry.source == 'task' and entry.name == LAUNCHER_TASK:
-        raise ValueError('시작 관리자 자신의 로그온 작업은 [시작 관리자 멈추기]로 꺼 주세요.')
+        raise ValueError('시작 관리자 자신의 로그인 작업은 [시작 관리자 사용 중지]로 꺼 주세요.')
     if entry.source == 'managed':
         items = load_items()
         item = next((it for it in items if it.id == entry.managed_id), None)
@@ -1300,7 +1300,7 @@ def delete_entry(entry: Entry) -> str:
                 origin.adopted_by = ''
                 delete_entry(origin)
         save_items([it for it in items if it.id != item.id])
-        log(f'목록에서 삭제: 관리 항목 "{item.name}" (백업 {backup})')
+        log(f'자동 실행 항목 삭제: 관리 항목 "{item.name}" (백업 {backup})')
         return str(backup)
 
     if entry.source == 'task':
@@ -1313,7 +1313,7 @@ def delete_entry(entry: Entry) -> str:
             code = run_elevated('schtasks.exe', f'/delete /tn "\\{entry.name}" /f')
             if code != 0:
                 raise RuntimeError(f'작업 삭제 실패 (코드 {code}). UAC 확인 창에서 취소했을 수 있습니다.')
-        log(f'목록에서 삭제: 작업 "{entry.name}" (백업 {backup}, 다시 만들려면 작업 스케줄러에서 가져오기)')
+        log(f'자동 실행 항목 삭제: 작업 "{entry.name}" (백업 {backup}, 다시 만들려면 작업 스케줄러에서 가져오기)')
         return str(backup)
 
     root, subkey, approved_sub = _SOURCE_REG[entry.source]
@@ -1341,7 +1341,7 @@ def delete_entry(entry: Entry) -> str:
             _delete_value(root, f'{APPROVED}\\{approved_sub}', entry.name)
         except Exception:
             pass
-    log(f'목록에서 삭제: {entry.source_label} "{entry.name}" (백업 {backup})')
+    log(f'자동 실행 항목 삭제: {entry.source_label} "{entry.name}" (백업 {backup})')
     return str(backup)
 
 
@@ -1383,7 +1383,7 @@ def add_known(keys) -> None:
 def new_autostarts(entries: list[Entry]) -> list[Entry]:
     """처음 보는, 켜져 있는 Windows 자동 실행 항목. 로그온·부팅 때 도는 것만 본다. 맨 처음에는 지금 있는 것을 모두 본 것으로 친다."""
     es = [e for e in entries if e.source != 'managed' and not (e.source == 'task' and (
-        e.name == LAUNCHER_TASK or not ('로그온 때' in e.opts or '부팅 때' in e.opts)))]
+        e.name == LAUNCHER_TASK or not ('로그인할 때' in e.opts or '부팅할 때' in e.opts)))]
     known = load_known()
     if known is None:
         add_known(e.key for e in es)
@@ -1581,7 +1581,7 @@ def launch_item(item: Item, watchers: list[threading.Thread] | None = None) -> s
         except pywintypes.error as e:
             log(f'{item.name}: 실행 실패 ({e.strerror})')
             return f'실패: {e.strerror}'
-        log(f'{item.name}: 켬')
+        log(f'{item.name}: 실행됨')
         result = '켬'
     elif item.type == 'task':
         try:
@@ -1607,7 +1607,7 @@ def launch_item(item: Item, watchers: list[threading.Thread] | None = None) -> s
         if not ok:
             log(f'{item.name}: 두 번 요청했지만 안 켜짐')
             return '실패: 두 번 요청했지만 안 켜짐'
-        log(f'{item.name}: 켜짐')
+        log(f'{item.name}: 실행됨')
         result = '켬'
     else:
         return f'실패: 알 수 없는 종류 {item.type}'
@@ -1652,7 +1652,7 @@ def watch_only() -> None:
     import win32event
     mutex = win32event.CreateMutex(None, False, LAUNCHER_MUTEX)
     if win32api.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
-        log('감시가 이미 돌고 있어 이번 실행은 그만둠')
+        log('감시가 이미 돌고 있어 이번 실행은 중단')
         return
     record = load_last_run()
     record.setdefault('items', {})
@@ -1666,9 +1666,9 @@ def run_all() -> None:
     import win32event
     mutex = win32event.CreateMutex(None, False, LAUNCHER_MUTEX)
     if win32api.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
-        log('실행기가 이미 돌고 있어 이번 실행은 그만둠')
+        log('자동 실행이 이미 진행 중이라 이번 실행은 중단')
         return
-    log('── 로그온 실행 시작 ──')
+    log('── 로그인 자동 실행 시작 ──')
     record = {'started': now_text(), 'finished': '', 'items': load_last_run().get('items', {})}
     watchers: list[threading.Thread] = []
     pending: list[dict] = []  # 인터넷을 기다리는 항목. 나머지를 먼저 켜고, 감시하면서 연결되면 켠다
@@ -1701,7 +1701,7 @@ def run_all() -> None:
         t.join()
     record['finished'] = now_text()
     _save_last_run(record)
-    log(f'── 로그온 실행 끝, 감시 시작 (꺼지면 다시 켜기 항목을 항목별 주기(기본 {WATCH_INTERVAL}초)로 확인) ──')
+    log(f'── 로그인 자동 실행 끝, 감시 시작 (꺼지면 다시 켜기 항목을 항목별 주기(기본 {WATCH_INTERVAL}초)로 확인) ──')
     watch_loop(record, pending, started)
     del mutex
 
@@ -1931,7 +1931,7 @@ def _verify_one(item: Item, st: dict, now: float, sig: str) -> str:
     total = interval_text(sum(VERIFY_WAITS))
     if not pids:
         log(f'{item.name}: 다시 켜고 {total} 넘게 기다렸지만 안 보여 감시를 멈춤 '
-            f'(이미 켜져 있는데 못 알아보는 것일 수 있음). 설정 창의 [실행 중인 프로그램에서 고르기…] → [실행 파일 실행해보기]로 실제로 떠 있는 프로그램을 고르세요. powershell·python 처럼 스크립트를 띄우는 프로그램이면 구분 글자(스크립트 이름)도 함께 채워집니다.')
+            f'(이미 켜져 있는데 못 알아보는 것일 수 있음). 설정 창의 [실행 중인 프로그램에서 고르기…] → [실행 파일 실행해보기]로 실제로 실행 중인 프로그램을 고르세요. powershell·python 처럼 스크립트를 띄우는 프로그램이면 구분 키워드(스크립트 이름)도 함께 채워집니다.')
         return f'{STOPPED_PREFIX}: 다시 켰는데도 안 보임 — 설정의 [실행 중인 프로그램에서 고르기…]로 다시 지정하세요'
     st['stopped_path'] = True
     st['last_check'] = now
@@ -1971,8 +1971,8 @@ def _watch_one(item: Item, st: dict) -> str:
         st['paused_until'] = now + RESTART_PAUSE
         st['restarts'] = []
         log(f'{item.name}: {RESTART_WINDOW // 60}분 동안 {RESTART_LIMIT}번 넘게 다시 켜서 '
-            f'{RESTART_PAUSE // 60}분 쉼 (계속 꺼지는 것 같음)')
-        return f'다시 켜기 잠시 멈춤 ({RESTART_PAUSE // 60}분)'
+            f'{RESTART_PAUSE // 60}분 동안 일시 중지 (계속 꺼지는 것 같음)')
+        return f'다시 켜기 일시 중지 ({RESTART_PAUSE // 60}분)'
     log(f'{item.name}: {reason} → 다시 켬')
     st['relaunch_reason'] = reason
     return '다시 켬: ' + launch_item(item)
@@ -2032,7 +2032,7 @@ def register_launcher() -> None:
     """현재 사용자 로그온 때 launcher.py 를 켜는 작업을 만든다(일반 권한)."""
     svc = _task_service()
     td = svc.NewTask(0)
-    td.RegistrationInfo.Description = '시작 관리자: 로그온 때 관리 항목을 순서·지연·최소화 옵션대로 켬'
+    td.RegistrationInfo.Description = '시작 관리자: 로그인할 때 관리 항목을 순서·대기 시간·최소화 옵션대로 켬'
     user = os.environ.get('USERDOMAIN', '') + '\\' + os.environ.get('USERNAME', '')
     trig = td.Triggers.Create(9)  # 로그온
     trig.UserId = user

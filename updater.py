@@ -294,11 +294,11 @@ class Updater:
             try:
                 res = self._open(pkg.url, 30)
             except Exception as e:  # noqa: BLE001
-                raise UpdateError(f'받기 실패 ({e})') from None
+                raise UpdateError(f'다운로드 실패 ({e})') from None
             got = 0
             with res, open(part, 'wb') as f:
                 if res.status != 200:
-                    raise UpdateError(f'받기 실패 ({res.status})')
+                    raise UpdateError(f'다운로드 실패 ({res.status})')
                 while True:
                     if cancelled and cancelled():
                         raise Cancelled()
@@ -314,7 +314,7 @@ class Updater:
             if got != pkg.size:
                 raise UpdateError('파일 크기가 맞지 않습니다')
             if sha256_file(part) != pkg.sha256:
-                raise UpdateError('받은 파일이 손상되었습니다')
+                raise UpdateError('다운로드한 파일이 손상되었습니다')
             part.replace(dest)
             return dest
         finally:

@@ -275,20 +275,20 @@ def easy_icon() -> QIcon:
 
 # 묶음 이름: 쉬운 사용 모드에서는 무엇인지 괄호로 덧붙인다. 마우스를 올리면 자세한 설명(두 모드 모두)
 EASY_GROUP_NOTE = {
-    'managed': '순서·기다릴 시간·최소화를 정해서 켬',
+    'managed': '순서·대기 시간·최소화를 정해서 켬',
     'task': 'Windows 가 정해진 때 켜는 작업',
     'run_hkcu': 'Windows 설정의 "시작 앱" 목록, 내 계정',
     'run_hklm': 'Windows 설정의 "시작 앱" 목록, 모든 계정',
     'run_hklm32': 'Windows 설정의 "시작 앱" 목록, 모든 계정',
-    'folder_user': '이 폴더에 넣어 둔 바로가기, 내 계정',
-    'folder_common': '이 폴더에 넣어 둔 바로가기, 모든 계정',
+    'folder_user': '이 폴더에 넣어 둔 바로 가기, 내 계정',
+    'folder_common': '이 폴더에 넣어 둔 바로 가기, 모든 계정',
 }
 GROUP_HELP = {
-    'managed': '시작 관리자가 로그인 때 직접 켜는 항목입니다.\n'
-               '정한 순서대로, 기다릴 시간·최소화·꺼지면 다시 켜기 설정을 지켜서 켭니다.\n'
+    'managed': '시작 관리자가 로그인할 때 직접 켜는 항목입니다.\n'
+               '정한 순서대로, 대기 시간·최소화·꺼지면 다시 켜기 설정을 지켜서 켭니다.\n'
                '끌어다 놓아 순서를 바꿀 수 있습니다.',
     'task': 'Windows "작업 스케줄러"에 등록된 작업입니다.\n'
-            '로그온 때, 매일, 부팅 때처럼 정해진 때에 Windows 가 켭니다.\n'
+            '로그인할 때, 매일, 부팅할 때처럼 정해진 때에 Windows 가 켭니다.\n'
             '프로그램을 설치할 때 함께 등록되는 경우가 많습니다(업데이트 확인 등).',
     'run_hkcu': 'Windows 레지스트리의 "Run" 목록(내 계정)입니다.\n'
                 'Windows 설정 → 앱 → 시작 프로그램, 작업 관리자의 "시작 앱" 탭에 보이는 것들이 대부분 여기에 있습니다.\n'
@@ -297,29 +297,29 @@ GROUP_HELP = {
                 'Windows 설정의 "시작 앱"에 보이는 것들이며, 바꾸려면 관리자 권한이 필요할 수 있습니다.',
     'run_hklm32': 'Windows 레지스트리의 "Run" 목록(모든 계정, 32비트 프로그램용)입니다.\n'
                   'Windows 설정의 "시작 앱"에 보이는 것들이며, 바꾸려면 관리자 권한이 필요할 수 있습니다.',
-    'folder_user': '"시작프로그램" 폴더(내 계정)에 넣어 둔 바로가기입니다.\n'
-                   '이 폴더에 바로가기를 넣으면 로그인할 때 Windows 가 켭니다.',
-    'folder_common': '"시작프로그램" 폴더(모든 계정)에 넣어 둔 바로가기입니다.\n'
-                     '이 폴더에 바로가기를 넣으면 누가 로그인하든 Windows 가 켭니다.',
+    'folder_user': '"시작프로그램" 폴더(내 계정)에 넣어 둔 바로 가기입니다.\n'
+                   '이 폴더에 바로 가기를 넣으면 로그인할 때 Windows 가 켭니다.',
+    'folder_common': '"시작프로그램" 폴더(모든 계정)에 넣어 둔 바로 가기입니다.\n'
+                     '이 폴더에 바로 가기를 넣으면 누가 로그인하든 Windows 가 켭니다.',
 }
 
-EASY_GUIDE = ('아래 표는 이 컴퓨터에 로그인할 때 저절로 켜지는 프로그램 전부입니다 '
+EASY_GUIDE = ('아래 표는 이 컴퓨터에 로그인할 때 자동으로 켜지는 프로그램 전부입니다 '
               '(Windows 가 켜는 것과 시작 관리자가 켜는 것).\n'
               '· 로그인할 때 새 프로그램이 켜지게 하려면 → 표 아래 [+ 새 관리 항목…]\n'
               '· 로그인할 때 켜질 필요 없는 프로그램이 있으면 → 그 줄을 누르고 [자동 실행 끄기]\n'
               '· 켜질 때 창이 떠서 거슬리거나, 한꺼번에 켜져서 느리면 → 그 줄을 누르고 [설정 바꾸기]에서 '
-              '최소화로 켜기·켜기 전에 기다릴 시간을 정하세요')
+              '최소화로 켜기·실행 전 대기 시간을 정하세요')
 
 _LOG_LINE = re.compile(r'^\[(\d{4}-\d\d-\d\d \d\d:\d\d):\d\d\] (.*)$')
 
 
 def _easy_log_msg(msg: str) -> str | None:
     """실행 기록 한 줄을 일반 사용자용 말로. None 이면 쉬운 사용 모드에서 숨긴다."""
-    if msg.startswith('── 로그온 실행 시작'):
+    if msg.startswith(('── 로그인 자동 실행 시작', '── 로그온 실행 시작')):
         return '── 로그인: 프로그램을 켜기 시작합니다 ──'
-    if msg.startswith('── 로그온 실행 끝') or msg == '── 끝 ──':
-        return '── 다 켰습니다 (꺼지면 다시 켜기로 정한 항목은 계속 지켜봅니다) ──'
-    if msg.startswith(('── 감시만 다시 시작', '감시가 이미 돌고', '실행기가 이미 돌고')):
+    if msg.startswith(('── 로그인 자동 실행 끝', '── 로그온 실행 끝')) or msg == '── 끝 ──':
+        return '── 다 켰습니다 (꺼지면 다시 켜기로 정한 항목은 계속 감시합니다) ──'
+    if msg.startswith(('── 감시만 다시 시작', '감시가 이미 돌고', '자동 실행이 이미 진행 중', '실행기가 이미 돌고')):
         return None
     if msg.startswith('Steam 이 안 켜져 있어'):
         return 'Steam 을 먼저 켰습니다'
@@ -327,9 +327,9 @@ def _easy_log_msg(msg: str) -> str | None:
         return 'Steam 로그인이 끝나 게임을 켭니다'
     if msg.startswith('Steam 로그인을'):
         return 'Steam 로그인이 오래 걸려 기다리지 않고 게임을 켭니다'
-    if msg.startswith('목록에서 삭제:'):
+    if msg.startswith(('자동 실행 항목 삭제:', '목록에서 삭제:')):
         m = re.search(r'"([^"]+)"', msg)
-        return f'"{m.group(1)}" 을(를) 목록에서 지웠습니다' if m else '목록에서 지웠습니다'
+        return f'"{m.group(1)}" 을(를) 삭제했습니다' if m else '자동 실행 항목을 삭제했습니다'
     if msg.startswith(('프로그램 오류', '실행기 오류', '감시: 설정을 못 읽음')):
         return '⚠ 시작 관리자에 문제가 생겼습니다 (쉬운 사용 모드를 끄면 자세한 내용이 보입니다)'
     name, sep, rest = msg.partition(': ')
@@ -339,29 +339,29 @@ def _easy_log_msg(msg: str) -> str | None:
         name = core.SELF_ITEM_NAME
     if rest.startswith('실행 요청') or ('가 안 보임 (다음 확인 때도' in rest) or rest.startswith('다시 켰는데'):
         return None
-    if rest in ('켬', '켜짐') or (rest.startswith('작업 "') and rest.endswith('실행')):
+    if rest in ('실행됨', '켬', '켜짐') or (rest.startswith('작업 "') and rest.endswith('실행')):
         return f'{name} — 켰습니다'
     if rest.startswith('최소화함'):
         return f'{name} — 최소화했습니다'
-    if '최소화 못 함' in rest or '그만둠' in rest and '최소화' in rest:
+    if '최소화 못 함' in rest or ('중단' in rest or '그만둠' in rest) and '최소화' in rest:
         return f'{name} — 최소화하지 못했습니다'
     if rest.startswith('이미 실행 중'):
         return f'{name} — 이미 켜져 있어서 그대로 둠'
     if rest.startswith('실행 파일이 없음'):
         return f'⚠ {name} — 실행 파일을 찾지 못해 켜지 못했습니다'
     if '감시를 멈춤' in rest:
-        return (f'⚠ {name} — 다시 켜도 찾지 못해 지켜보기를 멈췄습니다. '
+        return (f'⚠ {name} — 다시 켜도 찾지 못해 감시를 멈췄습니다. '
                 '[설정 바꾸기] → [실행 중인 프로그램에서 고르기…]로 다시 정해 주세요')
     if '실패' in rest or '안 켜짐' in rest or rest.startswith(('예외', '확인 중 예외', '감시 중 예외')):
         return f'⚠ {name} — 켜지 못했습니다 (쉬운 사용 모드를 끄면 자세한 내용이 보입니다)'
     if '감시를 다시 시작' in rest:
-        return f'{name} — 다시 지켜보기 시작합니다'
+        return f'{name} — 감시를 다시 시작합니다'
     if '끄고 다시 켬' in rest:
         return f'{name} — 드라이브가 사라져 껐다가 다시 켰습니다'
     if rest.endswith('→ 다시 켬'):
         return f'{name} — 꺼져 있어서 다시 켰습니다'
     if '번 넘게 다시 켜서' in rest:
-        return f'{name} — 자꾸 꺼져서 30분 동안 다시 켜지 않고 쉽니다'
+        return f'{name} — 자꾸 꺼져서 30분 동안 다시 켜기를 일시 중지합니다'
     if rest.startswith('끄지 못함'):
         return f'⚠ {name} — 끄지 못했습니다 (권한이 부족할 수 있음)'
     return msg
@@ -645,10 +645,10 @@ class FindProcessDialog(QDialog):
         self.btn_run.setEnabled(can_launch)
         self.btn_run.setToolTip('이 항목을 한 번 켜서, 새로 뜬 프로그램을 목록 맨 위에 보여 줍니다 (실제로 켜집니다)'
                                 if can_launch else '실행 파일(또는 Steam AppId·작업 이름)을 먼저 정하면 쓸 수 있습니다')
-        self.btn_ok = QPushButton('이걸로 하기')
+        self.btn_ok = QPushButton('선택')
         self.btn_cancel = QPushButton('취소')
         self.btn_reload = QPushButton('새로 고침')
-        self.btn_reload.setToolTip('지금 떠 있는 프로그램 목록을 다시 읽습니다')
+        self.btn_reload.setToolTip('지금 실행 중인 프로그램 목록을 다시 읽습니다')
         self.btn_reload.clicked.connect(lambda: (self._load_base(), self._refresh()))
         self.btn_run.clicked.connect(self._start_launch)
         self.btn_ok.clicked.connect(self._choose)
@@ -671,7 +671,7 @@ class FindProcessDialog(QDialog):
         self._launched = False
         self._worker = None
         self._load_base()
-        self.info.setText('지금 떠 있는 프로그램입니다. 이 항목으로 켜지는 프로그램을 고르세요.'
+        self.info.setText('지금 실행 중인 프로그램입니다. 이 항목으로 켜지는 프로그램을 고르세요.'
                           + (f'\n아직 안 켜져 있으면 [{self._run_label}]를 누르세요. 새로 뜬 것이 맨 위에 붙습니다.' if can_launch else ''))
         self._refresh()
 
@@ -788,8 +788,8 @@ class FindProcessDialog(QDialog):
             self.info.setText('새로 뜬 프로그램이 없습니다. 이미 켜져 있는 것 같습니다. 아래 목록에서 고르세요.'
                               ' (이 프로그램 폴더에 있는 것을 맨 위에 두었습니다)')
         elif any(r.get('likely') for r in live) and elapsed > 3:
-            self.info.setText('실행 파일은 곧 꺼지고 다른 프로그램이 대신 떠 있습니다. 맨 위 "실제 프로그램인 것 같음"을 고르세요.\n'
-                              '(고르면 확인할 프로그램과 구분 글자가 저절로 채워집니다)')
+            self.info.setText('실행 파일은 곧 꺼지고 다른 프로그램이 대신 실행 중입니다. 맨 위 "실제 프로그램인 것 같음"을 고르세요.\n'
+                              '(고르면 확인할 프로그램과 구분 키워드가 자동으로 채워집니다)')
         elif live and elapsed > 3:
             self.info.setText('맨 위 "방금 켜짐"이 새로 뜬 프로그램입니다. 켜고 싶던 것을 고르세요(창 제목이 보이는 게 보통 맞습니다).')
         if elapsed > 60:
@@ -885,7 +885,7 @@ class ItemDialog(QDialog):
         self.delay_spin.setSuffix(' 초')
         delay_row = QHBoxLayout()
         delay_row.addWidget(self.delay_spin)
-        delay_row.addWidget(QLabel('켜기 전에 기다릴 시간'))
+        delay_row.addWidget(QLabel('기다린 뒤 켜기'))
         delay_row.addStretch(1)
         # 켜는 요일: 흔한 셋은 목록에서, 나머지는 '직접 고르기'로 요일 단추를 펼친다
         self.days_combo = QComboBox()
@@ -896,7 +896,7 @@ class ItemDialog(QDialog):
         days_row.addWidget(self.days_combo)
         # 켜는 시간: 요일 옆에 둬 줄을 늘리지 않는다
         self.hours_check = QCheckBox('이 시간에만')
-        self.hours_check.setToolTip('켜면, 이 시간 안에 로그온했을 때와 이 시간이 됐을 때만 켭니다')
+        self.hours_check.setToolTip('켜면, 이 시간 안에 로그인했을 때와 이 시간이 됐을 때만 켭니다')
         self.from_edit, self.to_edit = QTimeEdit(QTime(9, 0)), QTimeEdit(QTime(18, 0))
         days_row.addSpacing(px(8))
         days_row.addWidget(self.hours_check)
@@ -910,15 +910,15 @@ class ItemDialog(QDialog):
         days_row.addWidget(QLabel('~'))
         days_row.addWidget(self.to_edit)
         days_row.addWidget(self._help_btn('켜는 요일·시간', (
-            '로그온한 때가 고른 요일·시간일 때만 켭니다. (이 PC 의 시계 기준)\n'
-            '  예) 메신저를 "주말만"으로 두면, 월~금에 로그온할 때는 켜지 않습니다.\n\n'
+            '로그인한 때가 고른 요일·시간일 때만 켭니다. (이 PC 의 시계 기준)\n'
+            '  예) 메신저를 "주말만"으로 두면, 월~금에 로그인할 때는 켜지 않습니다.\n\n'
             '  · 이미 켜져 있는 프로그램을 끄지는 않습니다.\n'
-            '  · 로그온할 때만 켭니다. 절전에서 깨어날 때도 켜려면 아래 "절전에서 깨어날 때도 켜기"를 켜세요.\n'
+            '  · 로그인할 때만 켭니다. 절전에서 깨어날 때도 켜려면 아래 "절전에서 깨어날 때도 켜기"를 켜세요.\n'
             '  · "꺼지면 다시 켜기"도 고른 요일·시간에만 동작합니다.\n'
             '     PC 를 켜 둔 채 고른 요일·시간이 되면, 그때 꺼져 있는 것으로 보고 켭니다.\n'
             '  · 공휴일은 따로 구분하지 않습니다.\n\n'
             '[이 시간에만]을 켜면\n'
-            '  · 미리 로그온해 뒀어도 시작 시간이 되면 켭니다.\n'
+            '  · 미리 로그인해 뒀어도 시작 시간이 되면 켭니다.\n'
             '  · 시간이 지나도 켜져 있는 프로그램을 끄지는 않습니다.\n'
             '  · 22:00 ~ 02:00 처럼 적으면 다음 날 새벽까지입니다. 요일은 시작한 날로 봅니다.')))
         days_row.addStretch(1)
@@ -946,14 +946,14 @@ class ItemDialog(QDialog):
             '  · 창 닫기: 창이 뜨면 X 를 누른 것처럼 닫습니다.\n'
             '     닫아도 꺼지지 않고 트레이(시계 옆)에 남는 프로그램에 쓰세요. (예: 메신저)\n\n'
             '닫으면 아예 꺼지는 프로그램에는 "창 닫기"를 쓰지 마세요.\n'
-            '그런 프로그램으로 확인되면 실행 기록에 남기고, 다음 로그온 전까지는 다시 닫지 않습니다.')))
+            '그런 프로그램으로 확인되면 실행 기록에 남기고, 다음 로그인 전까지는 다시 닫지 않습니다.')))
         window_row.addStretch(1)
         self.net_check = QCheckBox('인터넷이 연결된 뒤 켜기')
         self.net_check.setToolTip('인터넷이 아직 안 되면 다른 항목을 먼저 켜고, 연결되면 이 항목을 켭니다.\n'
                                   '연결되지 않으면 켜지 않습니다.')
         # 이 항목 전체의 켬/끔: 가장 중요하므로 창 맨 위에 색 있는 띠로 둔다
-        self.enabled_check = QCheckBox('로그온 때 자동 실행')
-        self.enabled_check.setToolTip('끄면 설정은 남겨 두고 로그온해도 켜지 않습니다. 목록의 [자동 실행 켜기/끄기]와 같습니다')
+        self.enabled_check = QCheckBox('로그인할 때 자동 실행')
+        self.enabled_check.setToolTip('끄면 설정은 남겨 두고 로그인해도 켜지 않습니다. 목록의 [자동 실행 켜기/끄기]와 같습니다')
         self.enabled_hint = QLabel()
         self.enabled_bar = QFrame()
         self.enabled_bar.setObjectName('enabledBar')
@@ -1000,7 +1000,7 @@ class ItemDialog(QDialog):
         every_row.addWidget(QLabel('마다 확인'))
         every_row.addStretch(1)
         every_hint = QLabel('일부러 잠깐 끄는 프로그램이면 길게 두세요.\n'
-                            '10분 안에 5번 넘게 꺼지면 30분 동안 쉬었다가 다시 확인합니다.')
+                            '10분 안에 5번 넘게 꺼지면 30분 동안 일시 중지한 뒤 다시 확인합니다.')
         every_hint.setStyleSheet('color:#777;')
         for x in (self.every_spin, self.every_unit):
             self.restart_check.toggled.connect(x.setEnabled)
@@ -1033,7 +1033,7 @@ class ItemDialog(QDialog):
         form2.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
 
         self.btn_find = QPushButton('실행 중인 프로그램에서 고르기…')
-        self.btn_find.setToolTip('지금 떠 있는 프로그램 중에서 고릅니다. 아직 안 켜져 있으면 그 창에서 실행해 볼 수 있습니다')
+        self.btn_find.setToolTip('지금 실행 중인 프로그램 중에서 고릅니다. 아직 안 켜져 있으면 그 창에서 실행해 볼 수 있습니다')
         self.btn_find.clicked.connect(self._find)
         self._type_row.addWidget(self.btn_find)  # 종류 옆에 둔다
         self.find_status = QLabel()
@@ -1092,7 +1092,7 @@ class ItemDialog(QDialog):
             '  · 스크립트를 켤 때 (실행 파일이 pythonw.exe 면 여기에 스크립트 경로)\n'
             '  · 같은 프로그램을 다른 프로필로 켤 때\n\n'
             '실행 파일을 켤 때 뒤에 붙여 넘기는 값입니다.\n'
-            '바로가기 속성 "대상" 칸에서 실행 파일 경로 뒤에 붙은 부분과 같습니다.\n'
+            '바로 가기 속성 "대상" 칸에서 실행 파일 경로 뒤에 붙은 부분과 같습니다.\n'
             '  · steam.exe -silent  →  -silent\n'
             '  · pythonw.exe C:\\Tools\\backup.py  →  C:\\Tools\\backup.py\n'
             '  · chrome.exe --profile-directory="Profile 2"  →  --profile-directory="Profile 2"\n'
@@ -1107,10 +1107,10 @@ class ItemDialog(QDialog):
             '  · 직접 더블클릭하면 잘 되는데, 자동 실행으로 켜면\n'
             '    설정이 초기화된 것처럼 나오거나 "파일을 찾을 수 없음" 오류가 날 때\n'
             '    → 그 프로그램의 파일들이 들어 있는 폴더를 적으세요.\n\n'
-            '폴더 하나를 적는 칸입니다. 바로가기 속성의 "시작 위치"와 같습니다.\n'
+            '폴더 하나를 적는 칸입니다. 바로 가기 속성의 "시작 위치"와 같습니다.\n'
             '프로그램은 켜질 때 이 폴더에서 자기 설정 파일 등을 찾습니다.\n'
             '  예) 실행 파일 pythonw.exe, 인수 D:\\Tools\\bot\\main.py  →  작업 폴더 D:\\Tools\\bot\n'
-            '바로가기에서 옮겨 온 항목은 바로가기의 "시작 위치"가 이미 들어 있습니다.')))
+            '바로 가기에서 옮겨 온 항목은 바로 가기의 "시작 위치"가 이미 들어 있습니다.')))
         adv.addRow('작업 폴더', wd_row)
 
         hdr_check = section('켜져 있는지 확인하는 방법')
@@ -1123,17 +1123,17 @@ class ItemDialog(QDialog):
             '  · 실행 파일이 다른 프로그램을 띄우고 바로 끝날 때\n'
             '      Update.exe 로 켜면  →  Discord.exe\n'
             '  · 스크립트를 powershell.exe·pythonw.exe 로 띄울 때\n'
-            '      → 여기에 powershell.exe, 구분 글자에 스크립트 이름(예: sync_job.ps1)\n'
+            '      → 여기에 powershell.exe, 구분 키워드에 스크립트 이름(예: sync_job.ps1)\n'
             '  · 여러 개 켜져도 되는 프로그램  →  - (확인하지 않고 늘 켬)\n\n'
             '켜진 뒤 실제로 돌고 있는 프로그램 이름입니다(작업 관리자 "세부 정보" 탭에 보이는 이름).\n'
             '시작 관리자는 이 이름으로 이미 켜져 있는지 확인하고, 꺼졌는지 감시하고, 최소화할 창을 찾습니다.\n\n'
             '모르겠으면 위의 [실행 중인 프로그램에서 고르기…] → [실행 파일 실행해보기]로 고르세요.\n'
-            '이 칸과 구분 글자가 저절로 채워집니다.')))
+            '이 칸과 구분 키워드가 자동으로 채워집니다.')))
         adv.addRow('확인할 프로그램', proc_row)
         cmd_row = QHBoxLayout()
         cmd_row.addWidget(self.cmd_edit, 1)
-        cmd_row.addWidget(self._help_btn('구분 글자', self.cmd_help))
-        adv.addRow('구분 글자', cmd_row)
+        cmd_row.addWidget(self._help_btn('구분 키워드', self.cmd_help))
+        adv.addRow('구분 키워드', cmd_row)
         self.cmd_all_check = QCheckBox('여러 개를 적었으면 모두 들어 있어야 같은 프로그램으로 봄')
         self.cmd_all_check.setToolTip('끄면, 적은 글자 중 하나라도 든 것을 같은 프로그램으로 봅니다')
         self.cmd_all_check.setChecked(True)
@@ -1168,7 +1168,7 @@ class ItemDialog(QDialog):
         form2.addRow('', self._day_picker)
         form2.setRowVisible(self._day_picker, False)
         form2.addRow('', self.wake_check)
-        form2.addRow('지연', delay_row)
+        form2.addRow('대기 시간', delay_row)
         form2.addRow('', self.net_check)
         form2.addRow('창 상태', window_row)
 
@@ -1390,7 +1390,7 @@ class ItemDialog(QDialog):
         if not hasattr(self, 'adv_toggle'):
             return
         n = self._adv_count()
-        what = '인수, 구분 글자 등' if self.type_combo.currentData() == 'exe' else '확인할 프로그램, 구분 글자 등'  # Steam·작업엔 인수가 없다
+        what = '인수, 구분 키워드 등' if self.type_combo.currentData() == 'exe' else '확인할 프로그램, 구분 키워드 등'  # Steam·작업엔 인수가 없다
         self.adv_toggle.setText(('▾ ' if self._adv_open else '▸ ') + f'고급 설정 ({what})'
                                 + (f' — {n}개 사용 중' if n and not self._adv_open else ''))
 
@@ -1545,7 +1545,7 @@ class ItemDialog(QDialog):
         if typ == 'task' and not self.task_edit.text().strip():
             return self._warn('작업 스케줄러 작업 이름을 입력해 주세요.', self.task_edit)
         if self.days_combo.currentData() is None and not any(b.isChecked() for b in self._day_boxes):
-            return self._warn('켜는 요일을 하나 이상 골라 주세요.\n아예 켜지 않으려면 맨 위 "로그온 때 자동 실행"을 끄면 됩니다.',
+            return self._warn('켜는 요일을 하나 이상 골라 주세요.\n아예 켜지 않으려면 맨 위 "로그인할 때 자동 실행"을 끄면 됩니다.',
                               self._day_boxes[0])
         hours = ''
         if self.hours_check.isChecked():
@@ -1578,7 +1578,7 @@ class ItemDialog(QDialog):
         if it.restart and not it.can_check():
             if typ == 'steam' and it.appid > 0 and not it.process:
                 return self._warn(f'AppId {it.appid} 게임을 이 PC 에서 찾지 못했습니다(설치되어 있지 않거나 AppId 가 틀림).\n'
-                                  '게임을 켜 둔 채 [실행 중인 프로그램에서 고르기…]로 그 게임 창을 고르면 AppId 가 저절로 들어갑니다.',
+                                  '게임을 켜 둔 채 [실행 중인 프로그램에서 고르기…]로 그 게임 창을 고르면 AppId 가 자동으로 들어갑니다.',
                                   self.appid_spin)
             return self._warn('꺼지면 다시 켜려면 살아 있는지 확인할 수 있어야 합니다.\n'
                               '"확인할 프로그램"이나 "창 제목"을 적어 주세요.', self.process_edit)
@@ -1632,7 +1632,7 @@ class NewAutostartPopup(QDialog):
         self.win, self.entries = win, entries
         self._left = len(entries)
         lay = QVBoxLayout(self)
-        head = QLabel('로그온 때 켜지는 프로그램이 새로 생겼습니다')
+        head = QLabel('로그인할 때 켜지는 프로그램이 새로 생겼습니다')
         head.setStyleSheet('font-weight:600;')
         lay.addWidget(head)
         for e in entries[:self.MAX_ROWS]:
@@ -1647,7 +1647,7 @@ class NewAutostartPopup(QDialog):
                 text.addWidget(lb)
             row.addLayout(text, 1)
             b = QPushButton('끄기')
-            b.setToolTip('로그온 때 켜지지 않게 합니다. 프로그램은 지워지지 않습니다'
+            b.setToolTip('로그인할 때 켜지지 않게 합니다. 프로그램은 지워지지 않습니다'
                          + (' (관리자 권한 확인 창이 뜹니다)' if e.needs_admin else ''))
             b.clicked.connect(lambda _=False, e=e, b=b: self._turn_off(e, b))
             row.addWidget(b)
@@ -1690,7 +1690,7 @@ class NewAutostartPopup(QDialog):
                 core.log(f'{e.name}: 새로 생긴 자동 실행을 끔')
             try:
                 b.setEnabled(bool(err))
-                b.setText('끄기' if err else '껐음')
+                b.setText('끄기' if err else '꺼짐')
                 if not err:
                     self._left -= 1
                     if self._left <= 0:
@@ -1744,7 +1744,7 @@ class UpdateDialog(QDialog):
         self.btn_go = QPushButton('지금 업데이트')
         self.btn_later = QPushButton('다음에')
         self.btn_retry = QPushButton('다시 확인')
-        self.btn_cancel = QPushButton('받기 취소')
+        self.btn_cancel = QPushButton('다운로드 취소')
         self.btn_close = QPushButton('닫기')
         self.btn_go.clicked.connect(lambda: self.win.start_update(self))
         self.btn_later.clicked.connect(self.reject)
@@ -1786,8 +1786,8 @@ class UpdateDialog(QDialog):
 
     def set_state(self, kind, m, downloading=False):
         if downloading:
-            self.title.setText('새 버전을 받는 중입니다…')
-            self.detail.setText('다 받으면 프로그램이 잠깐 꺼졌다가 새 버전으로 다시 켜집니다.')
+            self.title.setText('새 버전을 다운로드하는 중입니다…')
+            self.detail.setText('다운로드가 끝나면 프로그램이 잠깐 꺼졌다가 새 버전으로 다시 켜집니다.')
         elif kind == updater.AVAILABLE and m:
             self.title.setText(f'새 버전이 있습니다: {updater.version_text(m.version)}')
             self.detail.setText(f'{m.note}.\n지금 버전: {updater.version_text(self.win._upd.build)}')
@@ -2069,7 +2069,7 @@ class MainWindow(QMainWindow):
         if self._busy:
             reason = '하던 작업이 끝난 뒤에 업데이트할 수 있습니다.'
         elif core.logon_launching():
-            reason = '로그온 때 프로그램을 켜는 중입니다. 다 켠 뒤에 업데이트할 수 있습니다.'
+            reason = '로그인할 때 프로그램을 켜는 중입니다. 다 켠 뒤에 업데이트할 수 있습니다.'
         if reason:
             if dialog is not None:
                 show_warning(dialog, reason)
@@ -2081,7 +2081,7 @@ class MainWindow(QMainWindow):
             dialog.set_state(self._upd_kind, m, downloading=True)
             self._dl.progress.connect(dialog.set_progress)
         self._dl.done.connect(lambda f, err: self._update_downloaded(f, err, dialog))
-        self._upd.note(f'받기 시작: {m.version}')
+        self._upd.note(f'다운로드 시작: {m.version}')
         self._dl.start()
 
     def cancel_update(self):
@@ -2294,7 +2294,7 @@ class MainWindow(QMainWindow):
         wl = QVBoxLayout(self.warn_box)
         wl.setContentsMargins(0, 0, 0, 0)
         set_gap(wl, spacing=2)
-        self.warn_label = QLabel('⚠ 로그온 때 켜지는 시작 관리자가 지금 이 시작 관리자와 다른 폴더에 있습니다')
+        self.warn_label = QLabel('⚠ 로그인할 때 켜지는 시작 관리자가 지금 이 시작 관리자와 다른 폴더에 있습니다')
         self.warn_label.setWordWrap(True)
         self.warn_label.setStyleSheet('font-weight:600; color:#a04800;')
         self.warn_old = ElideLabel()
@@ -2302,10 +2302,10 @@ class MainWindow(QMainWindow):
         for x in (self.warn_label, self.warn_old, self.warn_new):
             wl.addWidget(x)
         self.warn_box.hide()
-        self.btn_register = QPushButton('로그온 때 자동 실행 켜기')
+        self.btn_register = QPushButton('로그인할 때 자동 실행 켜기')
         self.btn_register.clicked.connect(self.on_register)
-        self.btn_unregister = QPushButton('시작 관리자 멈추기')
-        self.btn_unregister.setToolTip('로그인 때 시작 관리자가 켜지지 않게 합니다. 옮겨 온 항목을 Windows 에 돌려놓을지 고를 수 있습니다')
+        self.btn_unregister = QPushButton('시작 관리자 사용 중지')
+        self.btn_unregister.setToolTip('로그인할 때 시작 관리자가 켜지지 않게 합니다. 옮겨 온 항목을 Windows 에 돌려놓을지 고를 수 있습니다')
         self.btn_unregister.clicked.connect(self.on_unregister)
         self.btn_refresh = QPushButton('새로 고침')
         self.btn_refresh.clicked.connect(self.on_refresh_clicked)
@@ -2315,10 +2315,10 @@ class MainWindow(QMainWindow):
         # ⋯ 더보기: 드물게 쓰거나 위험한 일(시작 관리자 멈추기 등). 쉬운 사용 모드에선 여기에만 있다
         self.btn_more = QPushButton('⋯ 더보기')
         more = QMenu(self)
-        self.act_stop = more.addAction('시작 관리자 멈추기…')
+        self.act_stop = more.addAction('시작 관리자 사용 중지…')
         self.act_stop.triggered.connect(self.on_unregister)
         more.addAction('설정 폴더 열기').triggered.connect(self._open_data_dir)
-        more.addAction('열 폭 원래대로').triggered.connect(self.reset_column_widths)
+        more.addAction('열 너비 초기화').triggered.connect(self.reset_column_widths)
         more.addSeparator()
         more.addAction('설정 내보내기…').triggered.connect(self.on_export)
         more.addAction('설정 가져오기…').triggered.connect(self.on_import)
@@ -2345,7 +2345,7 @@ class MainWindow(QMainWindow):
         sb_text.setFont(f)
         self.setup_text = sb_text
         sb_text.setStyleSheet('color:#6b4a00; background:transparent; border:none;')
-        self.btn_setup = QPushButton('로그온 때 자동 실행 켜기')
+        self.btn_setup = QPushButton('로그인할 때 자동 실행 켜기')
         bf = self.btn_setup.font()
         bf.setPointSizeF(bf.pointSizeF() * 1.25)
         bf.setBold(True)
@@ -2380,10 +2380,10 @@ class MainWindow(QMainWindow):
         self.tree.setColumnCount(6)
         self.tree.setHeaderLabels(['이름', '자동 실행', '지금', '설정', '마지막 실행', '명령'])
         hi = self.tree.headerItem()
-        hi.setToolTip(1, '로그인할 때 자동으로 켜는지.\n함 / 안 함 / 시작 관리자가 함(시작 관리자로 옮긴 항목)\n'
-                         '작업 스케줄러 항목은 언제 켜지는지(로그온 때·매일 등)도 함께 보입니다.')
+        hi.setToolTip(1, '로그인할 때 자동으로 켜는지.\n켜짐 / 꺼짐 / 시작 관리자가 켬(시작 관리자로 옮긴 항목)\n'
+                         '작업 스케줄러 항목은 언제 켜지는지(로그인할 때·매일 등)도 함께 보입니다.')
         hi.setToolTip(2, '지금 실행 중인지')
-        hi.setToolTip(3, '시작 관리자가 켜는 항목의 설정: 기다릴 시간·최소화·꺼지면 다시 켜기')
+        hi.setToolTip(3, '시작 관리자가 켜는 항목의 설정: 대기 시간·최소화·꺼지면 다시 켜기')
         hi.setToolTip(4, '마지막으로 켠 때와 결과')
         self.tree.setRootIsDecorated(False)
         self.tree.setIndentation(14)
@@ -2416,7 +2416,7 @@ class MainWindow(QMainWindow):
         bar = FlowLayout(bar_w)
         self.btn_toggle = QPushButton('자동 실행 켜기/끄기')
         self.btn_adopt = QPushButton('시작 관리자가 켜도록 옮기기')
-        self.btn_adopt.setToolTip('Windows 자동 실행은 끄고, 대신 시작 관리자가 로그온 때 켭니다 (순서·지연·최소화·요일 설정 가능)')
+        self.btn_adopt.setToolTip('Windows 자동 실행은 끄고, 대신 시작 관리자가 로그인할 때 켭니다 (순서·대기 시간·최소화·요일 설정 가능)')
         self.btn_settings = QPushButton('설정 바꾸기')
         self.btn_settings.setIcon(gear_icon())
         self.btn_up = QPushButton('위로')
@@ -2424,7 +2424,7 @@ class MainWindow(QMainWindow):
         self.btn_run = QPushButton('지금 실행')
         self.btn_release = QPushButton('시작 관리자에서 빼기')
         self.btn_release.setToolTip('시작 관리자가 켜는 목록에서 뺍니다. 옮겨 온 항목이면 원래 Windows 자동 실행이 다시 켜집니다')
-        self.btn_delete = QPushButton('목록에서 삭제')
+        self.btn_delete = QPushButton('자동 실행 항목 삭제')
         self.btn_delete.setToolTip('필요 없어진 항목을 아예 지웁니다 (백업을 남기고, 파일은 휴지통으로)')
         self.btn_delete.clicked.connect(self.on_delete)
         self.btn_new = QPushButton('새 관리 항목…')
@@ -2624,7 +2624,7 @@ class MainWindow(QMainWindow):
         except Exception as e:  # noqa: BLE001
             self.launcher_label.setText(f'시작 관리자 자동 실행: 확인 실패 ({e})')
             self._launcher_registered = None
-            self.btn_register.setText('로그온 때 자동 실행 켜기')
+            self.btn_register.setText('로그인할 때 자동 실행 켜기')
             self.btn_register.setVisible(True)
             self.btn_unregister.setVisible(False)
             return
@@ -2632,20 +2632,20 @@ class MainWindow(QMainWindow):
         self._launcher_path_ok = bool(info is None or info.get('path_ok', True))
         if info is None:
             self.warn_box.hide()
-            self.launcher_label.setText('시작 관리자 자동 실행: 안 함 (로그온 때 아무것도 켜지 않음)')
+            self.launcher_label.setText('시작 관리자 자동 실행: 꺼짐 (로그인할 때 아무것도 켜지 않음)')
         else:
             last = (info.get('last') or '').split('+')[0].split('.')[0].strip()
             if not last or last.startswith(('1899', '1999', '1601', '1900')):
                 last_text = '아직 실행 안 됨'
             else:
                 last_text = f'{core.when_text(last)} ({info.get("result", "")})'
-            state = '함' if info.get('enabled') else '안 함 (작업 스케줄러에서 꺼 둠)'
+            state = '켜짐' if info.get('enabled') else '꺼짐 (작업 스케줄러에서 꺼 둠)'
             text = f'시작 관리자 자동 실행: {state} · 마지막 실행 {last_text}'
             if info.get('running'):
                 text += f' · 감시 중 (마지막 확인 {info.get("watching", "")[-8:]})'
             if not self._launcher_path_ok:
                 old_dir, new_dir = info.get('task_dir', ''), info.get('want_dir', '')
-                self.warn_old.setFullText(f'    로그온 때 켜는 것: {old_dir or "(알 수 없음)"}')
+                self.warn_old.setFullText(f'    로그인할 때 켜는 것: {old_dir or "(알 수 없음)"}')
                 self.warn_new.setFullText(f'    지금 이 프로그램: {new_dir}')
                 self.warn_box.setToolTip(
                     f'작업 스케줄러의 "{core.LAUNCHER_TASK}" 작업(시작 관리자 자신의 자동 실행)이\n'
@@ -2656,7 +2656,7 @@ class MainWindow(QMainWindow):
         # 켜기 버튼은 꺼져 있을 때만, 위치가 어긋났을 때는 '고치기'로 보인다. 끄기 버튼은 켜져 있을 때만.
         enabled = bool(info and info.get('enabled'))
         if not self._launcher_registered or not enabled:
-            self.btn_register.setText('로그온 때 자동 실행 켜기')
+            self.btn_register.setText('로그인할 때 자동 실행 켜기')
             self.btn_register.setVisible(True)
         elif not self._launcher_path_ok:
             self.btn_register.setText('자동 실행 경로를 지금 위치로 고치기')
@@ -2679,7 +2679,7 @@ class MainWindow(QMainWindow):
             # 쉬운 사용 모드: 정상인지 아닌지만 (자세한 상태는 마우스를 올리면)
             self.launcher_label.setToolTip(self.launcher_label.text())
             if not enabled:
-                self.launcher_label.setText('⚠ 로그인 때 자동 실행이 꺼져 있어, 시작 관리자가 아무것도 켜지 않습니다')
+                self.launcher_label.setText('⚠ 로그인할 때 자동 실행이 꺼져 있어, 시작 관리자가 아무것도 켜지 않습니다')
             elif not self._launcher_path_ok:
                 self.launcher_label.setText('⚠ 확인이 필요합니다 (아래 안내를 보세요)')
             else:
@@ -2834,11 +2834,11 @@ class MainWindow(QMainWindow):
                 name = e.name + ('  (관리자 권한)' if e.needs_admin else '')
                 is_launcher = e.source == 'task' and e.name == core.LAUNCHER_TASK
                 if is_launcher:
-                    name += '  (시작 관리자 자신 · [시작 관리자 멈추기]로 끔)'
+                    name += '  (시작 관리자 자신 · [시작 관리자 사용 중지]로 끔)'
                 if e.adopted_by:
-                    state = '시작 관리자가 함'
+                    state = '시작 관리자가 켬'
                 else:
-                    state = '함' if e.enabled else '안 함'
+                    state = '켜짐' if e.enabled else '꺼짐'
                 opts = e.opts
                 if e.source == 'task':
                     # 작업 스케줄러의 '언제 켜지는지'는 설정이 아니라 자동 실행 정보 → 자동 실행 칸에 함께
@@ -2858,10 +2858,10 @@ class MainWindow(QMainWindow):
                 tip = e.command
                 if e.source == 'managed' and e.name == core.SELF_ITEM_NAME:
                     tip = ('지금 보고 있는 이 프로그램(시작 관리자 창)입니다.\n'
-                           '로그온 때 창은 숨긴 채 작업 표시줄 오른쪽 시계 옆에 아이콘으로 켜 둡니다.\n'
+                           '로그인할 때 창은 숨긴 채 작업 표시줄 오른쪽 시계 옆에 아이콘으로 켜 둡니다.\n'
                            '끄면 아이콘만 뜨지 않고, 아래 항목들은 그대로 켜집니다.')
                 if e.needs_admin:
-                    tip = '관리자 권한 필요 (켜기/끄기 때 확인 창이 뜰 수 있음)\n' + tip
+                    tip = '관리자 권한 필요 (켜거나 끌 때 확인 창이 뜰 수 있음)\n' + tip
                 row.setToolTip(0, tip)
                 row.setToolTip(1, state)
                 row.setToolTip(3, (e.opts_tip or e.opts) if opts else '')
@@ -2910,7 +2910,7 @@ class MainWindow(QMainWindow):
             origin = bool(it and it.origin)
         self.btn_release.setText('원래대로 돌려놓기' if origin else '시작 관리자에서 빼기')
         self.btn_release.setToolTip('시작 관리자가 켜는 목록에서 빼고, 옮겨 오기 전 Windows 자동 실행을 다시 켭니다' if origin
-                                   else '시작 관리자가 켜는 목록에서 뺍니다 (로그인 때 더는 켜지 않음)')
+                                   else '시작 관리자가 켜는 목록에서 뺍니다 (로그인할 때 더는 켜지 않음)')
         deletable = bool(e) and not e.adopted_by and e.key != 'task:?' and not launcher_task and not (
             e.source == 'managed' and e.name == core.SELF_ITEM_NAME)
         applicable = {
@@ -3058,7 +3058,7 @@ class MainWindow(QMainWindow):
                          + (d if len(d) <= 90 else d[:87] + '…'))
         if len(new) > 12:
             lines.append(f'· 외 {len(new) - 12}개')
-        if not self._confirm(f'항목 {len(new)}개를 추가할까요? 로그온할 때 아래 프로그램이 켜집니다.\n\n' + '\n'.join(lines)
+        if not self._confirm(f'항목 {len(new)}개를 추가할까요? 로그인할 때 아래 프로그램이 켜집니다.\n\n' + '\n'.join(lines)
                              + (f'\n\n이미 있는 항목 {len(skip)}개는 건너뜁니다.' if skip else '')):
             return
         self.run_task(lambda: core.import_items(new), None, '설정 가져오는 중…', keep_key=f'managed:{new[0].id}')
@@ -3070,7 +3070,7 @@ class MainWindow(QMainWindow):
             q = ('작업 스케줄러에 적힌 시작 관리자 위치를 지금 위치로 고칠까요?\n'
                  f'({core.APP_DIR})')
         else:
-            q = ('로그온 때 시작 관리자가 자동으로 켜지게 할까요?\n'
+            q = ('로그인할 때 시작 관리자가 자동으로 켜지게 할까요?\n'
                  '켜지면 작업 표시줄 오른쪽(시계 옆)에 아이콘으로 뜨고, "시작 관리자가 켜는 항목"을 순서대로 켭니다.\n'
                  '(작업 스케줄러에 일반 권한으로 등록되며 언제든 끌 수 있습니다.)')
         if not self._confirm(q):
@@ -3078,10 +3078,10 @@ class MainWindow(QMainWindow):
 
         def after(_):
             self.refresh_launcher_status()
-            self.statusBar().showMessage('자동 실행 경로를 고쳤습니다.' if fixing else '로그온 때 자동 실행을 켰습니다.')
+            self.statusBar().showMessage('자동 실행 경로를 고쳤습니다.' if fixing else '로그인할 때 자동 실행을 켰습니다.')
 
         # 멈출 때 Windows 에 돌려놓은 항목이 있으면 register_launcher 가 다시 이어받으므로 목록을 새로 읽는다
-        self.run_task(core.register_launcher, after, '로그온 자동 실행 설정 중…', refresh=True)
+        self.run_task(core.register_launcher, after, '로그인 자동 실행 설정 중…', refresh=True)
 
     def on_unregister(self):
         on_ids = {x.managed_id for x in self._entries
@@ -3091,21 +3091,21 @@ class MainWindow(QMainWindow):
         own = len(on_ids) - movable
 
         if movable == 0:
-            if not self._confirm('시작 관리자를 멈출까요?\n\n'
+            if not self._confirm('시작 관리자 사용을 중지할까요?\n\n'
                                  f'· 로그인해도 시작 관리자와, 시작 관리자가 켜는 항목 {len(on_ids)}개가 켜지지 않습니다.\n'
                                  '· Windows 가 켜는 항목(작업 스케줄러·시작 앱 등)은 그대로 켜집니다.\n'
-                                 '· 다시 켜려면 맨 위 [로그온 때 자동 실행 켜기]를 누르세요.'):
+                                 '· 다시 켜려면 맨 위 [로그인할 때 자동 실행 켜기]를 누르세요.'):
                 return
             give_back = False
         else:
-            text = ('시작 관리자를 멈춥니다.\n\n'
+            text = ('시작 관리자 사용을 중지합니다.\n\n'
                     f'다른 곳에서 옮겨 온 항목 {movable}개는 어떻게 할까요?\n\n'
-                    '· Windows 에 돌려놓기: 원래 자동 실행 항목을 다시 켜서, 로그온 때 Windows 가 켭니다.\n'
-                    '   (지연·최소화·요일 같은 설정은 쓰이지 않지만 그대로 남아, 나중에 다시 켜면 이어집니다.)\n'
-                    '· 켜지 않기: 로그온 때 켜지지 않습니다.\n')
+                    '· Windows 에 돌려놓기: 원래 자동 실행 항목을 다시 켜서, 로그인할 때 Windows 가 켭니다.\n'
+                    '   (대기 시간·최소화·요일 같은 설정은 쓰이지 않지만 그대로 남아, 나중에 다시 켜면 이어집니다.)\n'
+                    '· 켜지 않기: 로그인할 때 켜지지 않습니다.\n')
             if own:
                 text += f'\n직접 만든 항목 {own}개는 돌려놓을 원래 항목이 없어 켜지지 않습니다.\n'
-            text += '\n다시 켜려면 맨 위 [로그온 때 자동 실행 켜기]를 누르세요.'
+            text += '\n다시 켜려면 맨 위 [로그인할 때 자동 실행 켜기]를 누르세요.'
             box = make_box(self, QMessageBox.Icon.Question, text)
             box.setStandardButtons(QMessageBox.StandardButton.NoButton)
             b_back = box.addButton('Windows 에 돌려놓기 (추천)', QMessageBox.ButtonRole.AcceptRole)
@@ -3125,11 +3125,11 @@ class MainWindow(QMainWindow):
         def after(n):
             self.refresh_launcher_status()
             if give_back:
-                self.statusBar().showMessage(f'시작 관리자를 멈추고, 옮겨 온 항목 {n}개를 Windows 에 돌려놓았습니다.')
+                self.statusBar().showMessage(f'시작 관리자 사용을 중지하고, 옮겨 온 항목 {n}개를 Windows 에 돌려놓았습니다.')
             else:
-                self.statusBar().showMessage('시작 관리자를 멈췄습니다. 로그인 때 시작 관리자가 켜는 항목은 켜지지 않습니다.')
+                self.statusBar().showMessage('시작 관리자 사용을 중지했습니다. 로그인할 때 시작 관리자가 켜는 항목은 켜지지 않습니다.')
 
-        self.run_task(work, after, '로그온 자동 실행 끄는 중…', refresh=give_back)
+        self.run_task(work, after, '로그인 자동 실행 끄는 중…', refresh=give_back)
 
     # ── 행 동작 ──
     def on_toggle(self):
@@ -3149,7 +3149,7 @@ class MainWindow(QMainWindow):
         if not self._confirm(
                 f'"{e.name}" 을(를) 시작 관리자가 켜도록 옮길까요?\n\n'
                 '· 원래 Windows 자동 실행 항목은 그대로 남지만 꺼집니다.\n'
-                '· 대신 시작 관리자가 이 프로그램을 로그온 때 켭니다 (순서·지연·최소화·요일 설정 가능).\n'
+                '· 대신 시작 관리자가 이 프로그램을 로그인할 때 켭니다 (순서·대기 시간·최소화·요일 설정 가능).\n'
                 '· 나중에 "시작 관리자에서 빼기"를 누르면 원래 항목이 다시 켜집니다.'):
             return
         self.run_task(lambda: core.adopt(e), lambda it: self.statusBar().showMessage(
@@ -3175,7 +3175,7 @@ class MainWindow(QMainWindow):
             if not self._confirm(
                     f'"{e.name}" 설정을 적용하려면 시작 관리자가 켜도록 옮겨야 합니다.\n\n'
                     '· 원래 Windows 자동 실행 항목은 그대로 남지만 꺼집니다.\n'
-                    '· 로그온 때 시작 관리자가 이 설정(최소화·지연·요일·중복 방지)대로 켭니다.\n'
+                    '· 로그인할 때 시작 관리자가 이 설정(최소화·대기 시간·요일·중복 방지)대로 켭니다.\n'
                     '· 나중에 "시작 관리자에서 빼기"를 누르면 원래대로 돌아갑니다.'):
                 return
             self.run_task(lambda: core.adopt(e, new), lambda it: self.statusBar().showMessage(
@@ -3242,12 +3242,12 @@ class MainWindow(QMainWindow):
             return
         box = make_box(self, QMessageBox.Icon.Information,
                        f'"{it.name}"을(를) 켰지만, 실행 중인지 확인하지 못했습니다.\n\n'
-                       '켜는 파일과 실제로 계속 떠 있는 프로그램이 다를 수 있습니다\n'
+                       '켜는 파일과 실제로 계속 실행 중인 프로그램이 다를 수 있습니다\n'
                        '(예: Update.exe 로 켜면 Discord.exe, 실행 파일이 powershell.exe 로 스크립트를 띄움).\n'
                        '이대로면 중복 실행 방지·꺼지면 다시 켜기·최소화가 제대로 되지 않습니다.\n\n'
                        '설정 창의 [실행 중인 프로그램에서 고르기…] → [실행 파일 실행해보기]로\n'
-                       '실제로 떠 있는 프로그램을 고르세요.\n'
-                       'powershell·python 처럼 스크립트를 띄우는 프로그램이면 구분 글자(스크립트 이름)도 함께 채워집니다.')
+                       '실제로 실행 중인 프로그램을 고르세요.\n'
+                       'powershell·python 처럼 스크립트를 띄우는 프로그램이면 구분 키워드(스크립트 이름)도 함께 채워집니다.')
         box.setWindowModality(Qt.WindowModality.NonModal)
         box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         box.show()
@@ -3261,7 +3261,7 @@ class MainWindow(QMainWindow):
         if it and it.origin:
             text += '· 레지스트리/시작프로그램 폴더에서 옮겨 온 항목이라 원래 항목이 다시 켜집니다.\n'
         else:
-            text += '· 직접 만든 항목이라 되돌릴 원래 항목은 없습니다 (로그온 때 더는 켜지지 않음).\n'
+            text += '· 직접 만든 항목이라 되돌릴 원래 항목은 없습니다 (로그인할 때 더는 켜지지 않음).\n'
         if not self._confirm(text):
             return
         self.run_task(lambda: core.release(e.managed_id),
@@ -3278,14 +3278,14 @@ class MainWindow(QMainWindow):
             'folder_user': '바로 가기 파일을 휴지통으로 보냅니다.',
             'folder_common': '바로 가기 파일을 휴지통으로 보냅니다.',
         }.get(e.source, '레지스트리 Run 값을 삭제합니다.')
-        text = (f'"{e.name}" 을(를) 목록에서 아예 삭제할까요?\n\n· {what}\n')
+        text = (f'"{e.name}" 을(를) 삭제할까요?\n\n· {what}\n')
         if e.source == 'managed':
             it = self._find_item(e.managed_id)
             if it and it.origin:
                 text += f'· 옮겨 오기 전 원래 항목({it.origin.get("name")})도 같이 지웁니다.\n'
         if e.needs_admin:
             text += '· 관리자 권한 확인 창이 뜰 수 있습니다.\n'
-        text += f'· 지우기 전 내용은 백업해 둡니다:\n  {core.BACKUP_DIR}\n\n자동 실행만 멈추려면 "아니요" 후 "자동 실행 끄기"를 누르세요.'
+        text += f'· 지우기 전 내용은 백업해 둡니다:\n  {core.BACKUP_DIR}\n\n자동 실행만 끄려면 "아니요" 후 "자동 실행 끄기"를 누르세요.'
         if not self._confirm(text):
             return
         self.run_task(lambda: core.delete_entry(e),

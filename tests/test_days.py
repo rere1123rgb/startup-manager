@@ -93,7 +93,7 @@ class DaysTest(unittest.TestCase):
         self.assertEqual(self.wake(5, items, ['켜짐'])[0], [('주말', 0), ('매일', 30)])
         got, rec = self.wake(2, items, ['켜짐'])
         self.assertEqual(got, [('매일', 30)])
-        self.assertEqual(core.result_text(rec['items'][items[3].id]['result']), '절전에서 깨어나 켰음')
+        self.assertEqual(core.result_text(rec['items'][items[3].id]['result']), '절전에서 깨어나 실행됨')
 
     def test_wake_waits_for_user(self):
         w = core.WakeWatcher()

@@ -9,5 +9,5 @@ if __name__ == '__main__':
     try:
         core.run_all()
     except Exception as e:
-        core.log(f'실행기 오류: {e!r}')
+        core.log(f'프로그램 오류: {e!r}')
         raise
