@@ -16,6 +16,8 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
+import childenv
+
 try:  # 빌드할 때만 생긴다
     from _build_info import BUILD, UPDATE_URL  # type: ignore
 except Exception:  # noqa: BLE001
@@ -363,7 +365,7 @@ class Updater:
         # DETACHED_PROCESS(콘솔 없음)로 띄우면 PowerShell 도우미가 안 도는 경우가 있어 창 없는 콘솔로 띄운다.
         return subprocess.Popen(args, creationflags=0x08000000,  # CREATE_NO_WINDOW
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         close_fds=True, cwd=str(self.work_dir))
+                         close_fds=True, cwd=str(self.work_dir), env=childenv.child_env())
 
 
 # ───────────────────────── 도우미 스크립트 (ASCII 만 — PowerShell 5.1 인코딩) ─────────────────────────
@@ -457,7 +459,8 @@ if ($crashed) {
 '''
 
 # 실제 덮어쓰기. install: 풀기 -> 지금 판 백업(데이터 제외) -> 덮어쓰기(실패하면 되돌리기).
-# restore: 백업과 똑같이 맞춤(/MIR, 데이터 제외 — 새 판에만 있던 파일도 지움). 결과는 install.result.
+# 내용이 같은 파일은 건드리지 않고, 다른 프로그램이 쓰고 있는 파일은 이름을 바꿔 비켜 두고 새 파일을 놓는다.
+# restore: 백업과 똑같이 맞춤(데이터 제외 — 새 판에만 있던 파일도 지움). 결과는 install.result.
 INSTALL_PS1 = r'''
 param([string]$Params, [string]$Mode = 'install')
 $ErrorActionPreference = 'Stop'
@@ -468,14 +471,79 @@ $backup = Join-Path $work 'backup'
 $xf = @($p.dataFiles)
 $xd = @($p.dataDirs)
 function Log($m) { Add-Content -LiteralPath $p.log -Value ((Get-Date -Format s) + ' [install] ' + $m) -Encoding UTF8 }
+# Files a running program still uses cannot be overwritten, but they can be renamed. They get this ending and are removed later.
+$aside = '.sm-old'
 function Robo([string]$src, [string]$dst, [string[]]$opts) {
-  $a = @($src, $dst) + $opts + @('/XF') + $xf + @('/XD') + $xd + @('/R:10', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS', '/NP')
+  $a = @($src, $dst) + $opts + @('/XF') + $xf + @('*' + $aside) + @('/XD') + $xd + @('/R:10', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS', '/NP')
   & robocopy @a | Out-Null
   return $LASTEXITCODE
 }
+function Clear-Aside {
+  Get-ChildItem -LiteralPath $p.dest -Recurse -Force -File -Filter ('*' + $aside) -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name.EndsWith($aside) } | ForEach-Object { try { [IO.File]::Delete($_.FullName) } catch { } }
+}
+function Is-Data([string]$name) {
+  foreach ($x in $xf) { if ($name -like $x) { return $true } }
+  return $name.EndsWith($aside)
+}
+# Which programs have a DLL of this name loaded (a hint for the log only).
+function Holders([string]$file) {
+  $n = @()
+  try {
+    $n = @(& tasklist.exe /m ([IO.Path]::GetFileName($file)) /fo csv /nh 2>$null |
+      ForEach-Object { if ($_ -match '^"([^"]+)","(\d+)"') { $Matches[1] + '(' + $Matches[2] + ')' } })
+  } catch { }
+  if ($n.Count) { return ($n -join ', ') }
+  return 'unknown'
+}
+function Move-Aside([string]$file) {
+  $old = $file + '.' + [Guid]::NewGuid().ToString('N').Substring(0, 8) + $aside
+  $who = Holders $file
+  [IO.File]::Move($file, $old)
+  Log ('in use, moved aside: ' + $file + ' used by ' + $who)
+}
+# Put every file of $src into $dst. Same content: left alone. In use: the old one is renamed out of the way.
+function Sync-Files([string]$src, [string]$dst) {
+  $root = (Get-Item -LiteralPath $src).FullName.TrimEnd('\')
+  foreach ($f in @(Get-ChildItem -LiteralPath $root -Recurse -Force -File)) {
+    $rel = $f.FullName.Substring($root.Length + 1)
+    if (Is-Data $f.Name) { continue }
+    $to = Join-Path $dst $rel
+    if (Test-Path -LiteralPath $to) {
+      if ((Get-Item -LiteralPath $to -Force).Length -eq $f.Length) {
+        $same = $false
+        try { $same = (Get-FileHash -LiteralPath $to -ErrorAction Stop).Hash -eq (Get-FileHash -LiteralPath $f.FullName -ErrorAction Stop).Hash } catch { }
+        if ($same) { continue }
+      }
+    } else {
+      [void][IO.Directory]::CreateDirectory((Split-Path -Parent $to))
+    }
+    for ($i = 1; ; $i++) {
+      try {
+        if (Test-Path -LiteralPath $to) { (Get-Item -LiteralPath $to -Force).Attributes = 'Normal' }
+        [IO.File]::Copy($f.FullName, $to, $true)
+        break
+      } catch {
+        $err = $_
+        if ($i -ge 3 -and (Test-Path -LiteralPath $to)) { try { Move-Aside $to; continue } catch { $err = $_ } }
+        if ($i -ge 12) { throw ('cannot replace ' + $to + ' used by ' + (Holders $to) + ': ' + $err.Exception.Message) }
+        Start-Sleep -Milliseconds 700
+      }
+    }
+  }
+}
 function Restore {
-  $c = Robo $backup $p.dest @('/MIR')
-  if ($c -ge 8) { throw "restore failed $c" }
+  Sync-Files $backup $p.dest
+  # files only the new version had
+  $root = (Get-Item -LiteralPath $p.dest).FullName.TrimEnd('\')
+  foreach ($f in @(Get-ChildItem -LiteralPath $root -Recurse -Force -File)) {
+    $rel = $f.FullName.Substring($root.Length + 1)
+    if ((Is-Data $f.Name) -or ($xd -contains $rel.Split('\')[0])) { continue }
+    if (-not (Test-Path -LiteralPath (Join-Path $backup $rel))) {
+      try { [IO.File]::Delete($f.FullName) } catch { Move-Aside $f.FullName }
+    }
+  }
+  Clear-Aside
   Log 'restored previous version'
 }
 try {
@@ -496,8 +564,9 @@ try {
     $c = Robo $p.dest $backup @('/MIR')
     if ($c -ge 8) { throw "backup failed $c" }
     $copied = $true
-    $c = Robo $src $p.dest @('/E')
-    if ($c -ge 8) { throw "copy failed $c" }
+    Clear-Aside
+    Sync-Files $src $p.dest
+    Clear-Aside
     Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
     Log 'done'
     Set-Content -LiteralPath $result -Value 'ok'

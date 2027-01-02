@@ -239,6 +239,49 @@ class InstallTest(unittest.TestCase):
         self.assertIn('old --watch', calls)
         self.assert_data_kept()
 
+    def hold(self, name):
+        """다른 프로그램이 설치 폴더의 DLL 을 불러 쓰고 있는 상태를 만든다(덮어쓰기·지우기가 막힌다)."""
+        shutil.copy(r'C:\Windows\System32\version.dll', self.dest / name)
+        p = subprocess.Popen([sys.executable, '-c', 'import ctypes,sys,time; ctypes.WinDLL(sys.argv[1]); print(1,flush=True); time.sleep(300)',
+                              str(self.dest / name)], stdout=subprocess.PIPE)
+        self.procs.append(p)
+        p.stdout.readline()
+        with self.assertRaises(OSError):
+            open(self.dest / name, 'r+b')
+        return p
+
+    def zip_with(self, files, mode='run'):
+        z = self.make_zip(mode)
+        with zipfile.ZipFile(z, 'a') as f:
+            for name, data in files.items():
+                f.writestr('StartupManager/' + name, data)
+        return z
+
+    def test_dll_in_use_by_another_program(self):
+        """똑같은 DLL 은 그대로 두고, 바뀐 DLL 은 비켜 두고 바꾼다. 쓰고 있던 프로그램은 계속 돈다."""
+        same, changed = self.hold('same.dll'), self.hold('changed.dll')
+        z = self.zip_with({'same.dll': (self.dest / 'same.dll').read_bytes(), 'changed.dll': b'new dll'})
+        r, calls = self.run_install(z)
+        self.assertEqual(r, 'ok', self.tmp)
+        self.assertEqual((self.dest / 'changed.dll').read_bytes(), b'new dll')
+        self.assertEqual((self.dest / 'ver.txt').read_text(), 'new')
+        self.assertIn('new --tray --updated', calls)
+        self.assertEqual([same.poll(), changed.poll()], [None, None])
+        self.assertEqual(len(list(self.dest.glob('same.dll*'))), 1)
+        self.assertIn('used by python', (self.tmp / 'work' / 'install.log').read_text(encoding='utf-8-sig'))
+        self.assert_data_kept()
+
+    def test_dll_in_use_rolls_back(self):
+        self.hold('changed.dll')
+        was = (self.dest / 'changed.dll').read_bytes()
+        r, calls = self.run_install(self.zip_with({'changed.dll': b'new dll'}, 'crash'))
+        self.assertEqual(r, 'restored', self.tmp)
+        self.assertEqual((self.dest / 'changed.dll').read_bytes(), was)
+        self.assertEqual((self.dest / 'ver.txt').read_text(), 'old')
+        self.assertFalse((self.dest / 'new_only.dll').exists())
+        self.assertIn('old --tray --update-failed', calls)
+        self.assert_data_kept()
+
     def test_broken_zip(self):
         r, calls = self.run_install(self.make_zip(broken=True))
         self.assertEqual(r, 'failed')

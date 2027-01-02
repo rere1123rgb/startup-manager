@@ -53,6 +53,32 @@ def check_zip(z: Path, stamp: int) -> None:
             print('  (참고) 실행 파일에서 판 번호 글자를 찾지 못했습니다(압축돼 있을 수 있음). --update-selftest 로 확인하세요.')
 
 
+def keep_times(z: Path, work: Path) -> None:
+    """바로 앞 릴리즈와 내용이 같은 파일은 그때의 시각으로 zip 을 다시 쓴다.
+
+    v2027.01.02 까지의 설치 도우미는 시각이 다르면 같은 파일도 덮어쓰려다, 다른 프로그램이 쓰고 있으면 실패한다.
+    시각까지 같으면 건너뛰므로 그 버전들에서도 업데이트가 된다.
+    """
+    prev = work / 'prev'
+    shutil.rmtree(prev, ignore_errors=True)
+    prev.mkdir(parents=True)
+    subprocess.run(['gh', 'release', 'download', '--repo', REPO, '--pattern', 'StartupManager-*.zip', '--dir', str(prev)],
+                   check=True)
+    with zipfile.ZipFile(next(prev.glob('*.zip'))) as old:
+        times = {i.filename: (i.CRC, i.file_size, i.date_time) for i in old.infolist() if not i.is_dir()}
+    tmp, n = z.with_suffix('.tmp'), 0
+    with zipfile.ZipFile(z) as src, zipfile.ZipFile(tmp, 'w', zipfile.ZIP_DEFLATED) as out:
+        for i in src.infolist():
+            data = src.read(i)
+            was = times.get(i.filename)
+            if was and was[:2] == (i.CRC, i.file_size):
+                i.date_time = was[2]
+                n += 1
+            out.writestr(i, data)
+    tmp.replace(z)
+    print(f'  앞 버전과 같은 파일 {n}개는 시각을 그대로 둠')
+
+
 def defender_scan(z: Path) -> None:
     """Windows Defender 가 이 zip 을 악성으로 보면 멈춘다(지우지 않고 검사만). 검사를 못 해도 멈춘다."""
     base = Path(os.environ.get('ProgramData', r'C:\ProgramData')) / 'Microsoft/Windows Defender/Platform'
@@ -84,6 +110,8 @@ def main() -> None:
     if not stamp_file.exists():
         sys.exit('build-stamp.txt 가 없습니다. build.py 로 다시 빌드하세요.')
     stamp = int(stamp_file.read_text(encoding='utf-8').strip())
+    check_zip(src, stamp)
+    keep_times(src, src.parent)
     check_zip(src, stamp)
     defender_scan(src)
 

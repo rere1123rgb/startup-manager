@@ -30,6 +30,8 @@ import win32process
 import win32com.client
 from win32com.shell import shell, shellcon
 
+import childenv
+
 # 배포본(PyInstaller exe)이면 설정·기록을 %APPDATA%\StartupManager 에, 소스 실행이면 이 폴더에 둔다.
 FROZEN = bool(getattr(sys, 'frozen', False))
 APP_DIR = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parent
@@ -120,8 +122,9 @@ def is_admin() -> bool:
 
 def run_elevated(exe: str, params: str, timeout: int = 60) -> int:
     """관리자 권한으로 실행하고 끝날 때까지 기다린다 (UAC 확인 창이 뜬다). 종료 코드 반환."""
-    info = shell.ShellExecuteEx(fMask=0x40 | 0x8000,
-                                lpVerb='runas', lpFile=exe, lpParameters=params, nShow=win32con.SW_HIDE)
+    with childenv.outside():
+        info = shell.ShellExecuteEx(fMask=0x40 | 0x8000,
+                                    lpVerb='runas', lpFile=exe, lpParameters=params, nShow=win32con.SW_HIDE)
     handle = info['hProcess']
     ctypes.windll.kernel32.WaitForSingleObject(int(handle), timeout * 1000)
     code = win32process.GetExitCodeProcess(handle)
@@ -1547,8 +1550,9 @@ def wait_steam(max_seconds: int = 300) -> bool:
 
 
 def _shell_open(path: str, args: str, workdir: str, show: int) -> None:
-    shell.ShellExecuteEx(fMask=0x100 | 0x400,
-                         lpFile=path, lpParameters=args, lpDirectory=workdir or '', nShow=show)
+    with childenv.outside():
+        shell.ShellExecuteEx(fMask=0x100 | 0x400,
+                             lpFile=path, lpParameters=args, lpDirectory=workdir or '', nShow=show)
 
 
 def _wait_item(item: Item, seconds: int) -> bool:

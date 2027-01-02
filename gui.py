@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
     QTabWidget, QTimeEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+import childenv
 import core
 import updater
 
@@ -2615,7 +2616,8 @@ class MainWindow(QMainWindow):
         self.autosize_columns()
 
     def _open_data_dir(self):
-        os.startfile(str(core.DATA_DIR))
+        with childenv.outside():
+            os.startfile(str(core.DATA_DIR))
 
     # ── 상태 표시 ──
     def refresh_launcher_status(self):
@@ -3300,7 +3302,8 @@ class MainWindow(QMainWindow):
             if src.startswith('folder_'):
                 try:
                     folder = core._startup_folders()[src]
-                    os.startfile(str(folder))
+                    with childenv.outside():
+                        os.startfile(str(folder))
                 except Exception as ex:  # noqa: BLE001
                     show_warning(self, f'폴더를 열지 못했습니다.\n\n{ex}')
             return
